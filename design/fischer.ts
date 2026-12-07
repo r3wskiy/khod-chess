@@ -222,9 +222,11 @@ export interface FischerQuote {
 
 export const FISCHER_QUOTES: FischerQuote[] = [
   {
-    // The Washington Post, накануне матча со Спасским (1972), на вопрос, «на нервах» ли он.
-    // https://www.sheilaomalley.com/?p=7627  (цитирует Washington Post, 1972)
-    // также: https://thechessworld.com/articles/general-information/17-famous-chess-quotes-from-bobby-fischer/
+    // Первоисточник: The New York Times, 4 июля 1972, с. 1 и 14 — Peter Kihss, «Fischer Leaves for Iceland After
+    // Briton Adds to Prize» (интервью в доме Фреда Сэйди в Дугластоне перед вылетом на матч со Спасским; ответ на
+    // вопрос, не психологическое ли давление его требования). Источник установлен Эдвардом Винтером:
+    // Chess Notes C.N. 5830 (вслед за C.N. 5824), https://www.chesshistory.com/winter/extra/fischer5.html
+    // Расшифровка статьи: https://bobby-fischer-1972.blogspot.com/1972/07/fischer-leaves-for-iceland-after-briton.html
     id: 'q-good-moves',
     ru: 'Я не верю в психологию. Я верю в хорошие ходы.',
     en: "I don't believe in psychology. I believe in good moves.",

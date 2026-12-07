@@ -523,7 +523,7 @@ Builds under test: `npm run build` → `dist/` (artifact, `#dev-online` «две
 `dist-web-relay/` (local MQTT brokers); Chromium 1243 at 1400×900 and 390×844, light + dark, reduced motion;
 real Stockfish 18 lite in Node for the boss. Core over `FakeRoomHub` (vitest, fake timers).
 
-Summary round 5: **0 critical, 0 major, 8 minor, 3 trivial** (BUG-031…BUG-041, 11 bugs).
+Summary round 5: **0 critical, 0 major, 8 minor, 3 trivial** (BUG-031…BUG-041, 11 bugs) — all 11 fixed (programmer, v1.2.0).
 
 ### How to run (round 5)
 
@@ -541,6 +541,7 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   ply 5 again and publishes a second line (`move.c` from the guest's engine, then `move.a` from the host): two bubbles
   for one move on both screens. (`reacted` should follow the published taunts / verdicts, e.g. `tn.ply` ≥ n ⇒ reacted.)
 - **Test:** `tests/coop-tester.test.ts` «host returns while the guest's engine is thinking for the boss…»
+- **Status: Fixed** — `coop.ts`: `setTaunt` marks a published team-move reaction (`move/check/queen/castle/winning/losing`, `ply` = the boss ply) as reacted (`reacted = max(reacted, tn.ply)`), whoever computed it; `react()` re-checks `reacted` after the classification await. The host taking the engine back adopts the guest's line and does not taunt ply 5 again.
 
 ### BUG-032 · trivial · Quote gap («не чаще раза в 8 ходов») resets when the host reloads
 - **Steps:** `fischerCatalogue` says a quote at ply 1; the host reloads; the team keeps playing «best» moves.
@@ -549,12 +550,14 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   the reload; only the «not in the last 5 ids» rule remains (≈ 10 plies). Could derive the last quote ply from
   `recentIds`/persisted taunts.
 - **Test:** `tests/coop-tester.test.ts` «quote gap survives a host reload»
+- **Status: Fixed** — `coop.ts`: every line said in a game is logged with its ply (`said`, last 32, persisted in `khod:coop.v1` / `coop.local.v1`, also filled from the partner's published taunts) and passed to the catalogue as `TauntContext.said`; `fischerCatalogue` derives the last quote ply from it (the closure stays as a fallback), so the 16-ply gap survives reloads and engine hand-overs.
 
 ### BUG-033 · trivial · `winning`/`losing` swing lines far more often than DESIGN allows
 - **Steps:** evaluation oscillates 80 % ↔ 50 % team win between team moves (stub classification).
 - **Expected:** DESIGN «team_winning / team_losing … не чаще раза в 10 ходов».
 - **Actual:** swing taunts at plies 1, 5, 9, 13 … (every second team move) — only the 70/55 hysteresis limits them.
 - **Test:** `tests/coop-tester.test.ts` «winning/losing swings are not taunted more often than once per 10 moves»
+- **Status: Fixed** — `teamMoveEvent(…, {ply, lastSwing})`: a `winning`/`losing` swing is said at most once per `SWING_GAP_PLIES` = 20 plies (last swing ply taken from the `said` log, so it survives reloads); in between the move gets its ordinary event (hysteresis state still updates).
 
 ### BUG-034 · minor · Cutscene dialog does not take keyboard focus; Tab reaches the game behind it
 - **Steps:** start a game (animated scene or the reduced-motion static card); press Tab.
@@ -563,6 +566,7 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
 - **Actual:** focus stays on `<body>` (the lobby button that had it was removed); Tab walks into the board / side
   column behind the overlay; after the scene focus is on `<body>`. (Esc/Enter/Space still work via the window listener.)
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (cut) «keyboard focus moves into it», «Tab stays inside», «static card: «Начать» button has focus»
+- **Status: Fixed** — `Cutscene`: focus moves into the dialog on start («Пропустить» in the animated scene, «Начать · N» on the static card, the dialog itself (`tabindex=-1`) on the rematch card); Tab / Shift+Tab are trapped inside (and a focus-out is pulled back); on the end focus goes to the game's turn pill (`role=status`, `tabindex=-1`), which announces whose move it is.
 
 ### BUG-035 · minor · Desktop: a two-line quote bubble grows the profile and pushes the board down (pill off-screen at 1400×900)
 - **Steps:** 1400×900; a quote with its «— цитата» line (e.g. `q-tactics-flow`, `q-ego`) or any 55+ character line.
@@ -570,6 +574,7 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
 - **Actual:** the bubble is ~80 px high in a 56 px slot → the profile grows, the board jumps 12 px down and back when the
   bubble leaves; the turn pill under the board ends at y≈907 (cut off). Screenshot `tester-round5/bubble-longest-quote-desktop-light.png`.
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «longest quote bubble does not push the board»
+- **Status: Fixed** — `fischer.css`: the bubble slot has a fixed reserved height (`--fi-slot-h: 84px`, enough for a two-line quote + «— цитата» or a three-line line at 14 px), the bubble is laid out inside it without changing the profile's height; `--fi-prof-h` (124 px) and the board-size formula now match the real profile height, so at 1400×900 the board top never moves and the pill ends at y = 876. In a narrow column (< 560 px, small desktop windows) the name block steps aside while a bubble is shown (same row height).
 
 ### BUG-036 · minor · Phone: the bubble over the board's top ranks swallows taps on those squares
 - **Steps:** 390×844; a line appears (shown ~5–6 s, Fischer replies after ~2.5–3.7 s); on the team's turn tap a
@@ -580,6 +585,7 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   `pointer-events: none` on phone, or hide the bubble when the team's turn starts.
   Screenshot `tester-round5/bubble-longest-quote-phone-light.png`.
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «squares under the … bubble still take taps»
+- **Status: Fixed** — Phone: the bubble slot and bubble are `pointer-events: none` (taps reach the squares under it), and the bubble hides itself when the team's turn starts (`screens/fischer.ts`, phone layout only), so the top ranks are clear for the move. The bubble still overlays the board edge while Fischer is to move.
 
 ### BUG-037 · minor · Phone: no visible feedback for an out-of-turn move
 - **Steps:** 390×844; while Fischer (or the partner) is to move, tap a team piece and a target square.
@@ -587,12 +593,14 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
 - **Actual:** the turn pill is `display: none` under 700 px, so its shake is invisible; the cursor hint does not exist on
   touch; with sound off nothing happens at all. (Shake the team card / the active tile instead on phone.)
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «phone-…: visible feedback for an out-of-turn move»
+- **Status: Fixed** — The turn pill is shown on phone too (compact 32 px, under the board; the whole board still in view at 390×844), so the out-of-turn shake + «Ходит Фишер / Миша» are visible without sound.
 
 ### BUG-038 · trivial · Resign before the first move: «Команда сдалась · 0-й ход»
 - **Steps:** one device (or online), team white, resign right after the cutscene.
 - **Expected:** «Команда сдалась» (no move number) or «1-й ход».
 - **Actual:** `moveNo = floor((n-1)/2)+1` with n = 0 → «0-й ход». Screenshot `tester-round5/end-resign-ply0-desktop-dark.png`.
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (end) «resign before the first move»
+- **Status: Fixed** — `endText`: no move number before the first move — «Команда сдалась» (or who resigned, BUG-039) without «· 0-й ход».
 
 ### BUG-039 · minor · Online resign: nobody is told who resigned
 - **Steps:** online; the guest (Миша) resigns while it is the host's turn.
@@ -600,6 +608,7 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
 - **Actual:** both see «Команда сдалась · 2-й ход»; the host just gets a loss card without knowing the partner gave up.
   (The core knows it: the resigning seat's presence carries `resign`.)
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (online) «host's end card says who resigned»
+- **Status: Fixed** — Core: `CoopState.resignedBy` / `CoopLocalState.resignedBy` (online: derived from the own `resignPly` vs the result ply, spectators from the seats' `resign`; one device: `CoopLocal.resign(by)` with the player to move, persisted). The end card's eyebrow says «Миша сдал партию · 2-й ход» / «Аня сдала партию» / «Вы сдали партию» (gender from the name: -а/-я feminine except common male diminutives such as Миша, Никита, Илья; names of either gender such as Саша / Женя → «Саша — сдача партии»); «Команда сдалась» only when unknown (one device, resigned on Fischer's turn).
 
 ### BUG-040 · minor · After a rematch the start line is a bubble on the guest only (taunts not identical)
 - **Steps:** online; finish a game, rematch (host asks, guest accepts).
@@ -608,11 +617,13 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   closed → shown as a bubble there only (host bubbles: 3, guest: 4, extra `start-6`). Same race in game 0 when the guest
   skips the scene before the host's start line arrives.
 - **Test:** `tests/e2e/tester-r5-fischer.mjs` (online) «taunt bubbles identical»
+- **Status: Fixed** — The `start` line is the intro's content only: it is never shown as a bubble to the players (only to a spectator, who has no intro). The partner's rematch card (non-holder, line not yet here) waits for the holder's line: up to 4 s, held 1.2 s after it arrives; the full cutscene shows it whenever it arrives while running (`setDare`). Bubbles are now identical on both screens.
 
 ### BUG-041 · trivial · PGN name of the boss differs from the design
 - DESIGN `FISCHER_PROFILE.pgnName` = «Stockfish 18 («Бобби Фишер», полная сила)» («имя движка оставить честным»);
   `coopPgn` writes «Фишер (Stockfish 18)». Not wrong, just not the agreed tag.
 - **Test:** `tests/coop-tester.test.ts` «the boss tag is the design's honest engine name»
+- **Status: Fixed** — `coopPgn` writes `BOSS_PGN_NAME` = «Stockfish 18 («Бобби Фишер», полная сила)» (= `FISCHER_PROFILE.pgnName`); Разбор shows it as «Фишер (Stockfish 18)».
 
 ## Round 5 — checked and passing
 
@@ -650,7 +661,10 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   Existing `fischer-ui.mjs` 69/69.
 - **Ethics note (not a bug):** `q-good-moves` (the cutscene quote, shown as «— цитата, 1972») is marked `primary`, but
   its code comment cites a blog and a listicle that quote the Washington Post — no article/date. Worth replacing the
-  comment with the WaPo reference itself (or dropping the year). `q-squirm` (1958) and `q-all-i-want` were checked
+  comment with the WaPo reference itself (or dropping the year). *(Programmer: resolved — the primary source is The New
+  York Times, 4 July 1972, pp. 1 and 14, Peter Kihss, «Fischer Leaves for Iceland After Briton Adds to Prize»
+  (identified by Edward Winter, Chess Notes C.N. 5830; the article's transcription confirms the sentence). Not the
+  Washington Post. The year 1972 stays; the comment in `design/fischer.ts` now cites the NYT article and C.N. 5830.)* `q-squirm` (1958) and `q-all-i-want` were checked
   against the cited Rolling Stone article (1972): both present, the 1958 dating is the article's.
 - **Regression:** `npx vitest run` 375 pass + the 4 round-5 bug tests failing; `npx tsc --noEmit` clean; all e2e
   suites pass (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied, tester-r2-*,

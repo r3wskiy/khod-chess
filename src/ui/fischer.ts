@@ -332,8 +332,18 @@ export interface CutsceneOpts {
   target?: () => HTMLElement | null;
   /** team colour: Fischer's corner is where the board assembles from */
   bossColor?: 'w' | 'b';
+  /** rematch card: the challenge line is still to arrive (non-holder) — keep the card up until it does (≤ 4 s) */
+  awaitDare?: boolean;
+  /** where keyboard focus goes when the scene ends (aria-modal dialog: focus is inside while it plays) */
+  focusAfter?: () => HTMLElement | null;
   onDone: (skipped: boolean) => void;
 }
+
+const FOCUSABLE = 'button:not([disabled]), [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
+/** Rematch card: shown 1.5 s; a late challenge line keeps it up 1.2 s more, at most until 4 s. */
+const REMATCH_MS = 1500;
+const REMATCH_DARE_MS = 1200;
+const REMATCH_MAX_MS = 4000;
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
 const prog = (t: number, [a, b]: readonly [number, number]) => clamp01((t - a) / (b - a));
@@ -352,6 +362,17 @@ export class Cutscene {
   private skipped = false;
   private countdown = 0;
   private onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') {
+      // focus trap (role=dialog, aria-modal): Tab / Shift+Tab cycle inside the scene
+      e.preventDefault();
+      e.stopPropagation();
+      const list = [...this.el.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((x) => x.isConnected && x.getClientRects().length > 0);
+      if (!list.length) return this.el.focus({ preventScroll: true });
+      const i = list.indexOf(document.activeElement as HTMLElement);
+      const next = i < 0 ? list[e.shiftKey ? list.length - 1 : 0] : list[(i + (e.shiftKey ? -1 : 1) + list.length) % list.length];
+      next.focus({ preventScroll: true });
+      return;
+    }
     if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault();
       e.stopPropagation();
@@ -400,7 +421,7 @@ export class Cutscene {
     $.disc = h('div.disc', { text: FISCHER_PROFILE.disclaimer });
     this.el = h(
       'div',
-      { class: `fi-stage${this.static_ ? ' static' : ''}${o.rematch ? ' rematch' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Вступление: Бобби Фишер' },
+      { class: `fi-stage${this.static_ ? ' static' : ''}${o.rematch ? ' rematch' : ''}`, role: 'dialog', 'aria-modal': 'true', 'aria-label': o.rematch ? 'Реванш: Бобби Фишер' : 'Вступление: Бобби Фишер', tabindex: '-1' },
       $.cone,
       $.pool,
       $.col,
@@ -412,6 +433,17 @@ export class Cutscene {
     this.el.addEventListener('click', () => {
       if (performance.now() - this.t0 > 1000) this.skip();
     });
+    // focus must not leave the dialog (e.g. a click on a non-focusable part)
+    this.el.addEventListener('focusout', (e) => {
+      if (this.finished) return;
+      const to = e.relatedTarget as Node | null;
+      if (!to || !this.el.contains(to)) queueMicrotask(() => !this.finished && !this.el.contains(document.activeElement) && this.focusInside());
+    });
+  }
+
+  private focusInside() {
+    const t = this.static_ && !this.o.rematch ? this.$.start : !this.static_ && !this.o.rematch ? this.$.skip : this.el;
+    t.focus({ preventScroll: true });
   }
 
   private buildBoard(bossColor: 'w' | 'b') {
@@ -439,11 +471,12 @@ export class Cutscene {
     document.body.classList.add('fi-cut-on');
     window.addEventListener('keydown', this.onKey, true);
     this.t0 = performance.now();
+    this.focusInside();
     if (this.o.rematch) {
       this.render(6.3);
       this.$.dare.textContent = this.o.dare;
       this.el.style.opacity = '1';
-      this.raf = window.setTimeout(() => this.skip(), this.static_ ? 1500 : 1500) as unknown as number;
+      this.raf = window.setTimeout(() => this.rematchTimeout(), REMATCH_MS) as unknown as number;
       return;
     }
     if (this.static_) {
@@ -491,8 +524,26 @@ export class Cutscene {
   /** The challenge line arrived later (guest: the host's published `start` taunt). */
   setDare(text: string) {
     this.o.dare = text;
+    this.o.awaitDare = false;
+    this.dareAt = performance.now();
     this.$.dare.dataset.dare = text;
     if (this.static_ || this.o.rematch) this.$.dare.textContent = text;
+    if (this.o.rematch && !this.finished) {
+      // the line arrived late: give it time to be read (the 1.5 s timer may already have been extended)
+      clearTimeout(this.raf);
+      const left = Math.min(REMATCH_MAX_MS - (this.dareAt - this.t0), Math.max(REMATCH_MS - (this.dareAt - this.t0), REMATCH_DARE_MS));
+      this.raf = window.setTimeout(() => this.skip(), Math.max(0, left)) as unknown as number;
+    }
+  }
+  private dareAt = 0;
+
+  private rematchTimeout() {
+    if (this.o.awaitDare) {
+      // still waiting for the host's challenge line (it is the same text on both screens)
+      this.raf = window.setTimeout(() => this.skip(), REMATCH_MAX_MS - REMATCH_MS) as unknown as number;
+      return;
+    }
+    this.skip();
   }
 
   get running() {
@@ -596,7 +647,9 @@ export class Cutscene {
     clearTimeout(this.raf);
     window.removeEventListener('keydown', this.onKey, true);
     document.body.classList.remove('fi-cut-on');
+    const hadFocus = this.el.contains(document.activeElement);
     this.el.remove();
+    if (hadFocus || document.activeElement === document.body) this.o.focusAfter?.()?.focus({ preventScroll: true });
   }
 
   private finish(skipped = this.skipped) {

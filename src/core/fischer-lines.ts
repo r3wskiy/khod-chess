@@ -66,10 +66,17 @@ export function fischerEventOf(event: TauntEvent, moveClass: MoveClass | null): 
   return null;
 }
 
-/** The catalogue for the engine holder. One instance per game object (keeps the last quote ply per game). */
+/** The catalogue for the engine holder. The quote gap is derived from the game's persisted log (`ctx.said`), so it
+ *  survives reloads and engine hand-overs; the closure only covers a context without a log. */
 export function fischerCatalogue(random: () => number = Math.random): TauntCatalogue {
   let lastQuote: { game: number; ply: number } | null = null;
   return (ctx) => {
+    for (let i = (ctx.said?.length ?? 0) - 1; i >= 0; i--) {
+      const s = ctx.said![i];
+      if (!s.id.startsWith('q-')) continue;
+      if (!lastQuote || lastQuote.game !== ctx.game || s.ply > lastQuote.ply) lastQuote = { game: ctx.game, ply: s.ply };
+      break;
+    }
     const ev = fischerEventOf(ctx.event, ctx.moveClass);
     if (!ev) return null;
     // ordinary moves: talk only every other time, otherwise the status line speaks

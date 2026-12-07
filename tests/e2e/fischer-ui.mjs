@@ -161,7 +161,7 @@ if (run('local')) {
     await p.click(`${F} .fi-actions button`);
     await p.click(`${F} .fi-actions button`);
     await p.waitForSelector(`${F} .fi-end[data-end=loss]`, { timeout: T });
-    check(/Команда сдалась/.test(await p.textContent(`${F} .fi-end`)), 'resign → loss card «Команда сдалась»');
+    check(/Миша сдал партию/.test(await p.textContent(`${F} .fi-end`)), 'resign → loss card «Миша сдал партию» (the player to move resigned; DESIGN «Аня сдала партию»)');
     await sleep(600);
     await shot(p, 'end-resign-desktop-light');
     await p.click(`${F} .fi-end [data-act=review]`);

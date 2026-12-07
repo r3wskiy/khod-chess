@@ -696,7 +696,8 @@ boss.newGame()                                // ucinewgame + clear the prefetch
   (`only`→`best`), check→`check_on_him`, queen→`team_captures_queen`, castle→`castle`, slow→`long_think`,
   winning/losing→`team_winning`/`team_losing`, win→`team_wins`, loss/resign→`mate_he_wins`, draw→`draw`. The core does
   not taunt after the boss's own moves (`he_captures` stays unused unless wanted later).
-- `coopPgn({moves, teamColor, team, result, game})`: Event «Вдвоём против Фишера», team «Аня и Борис» vs «Фишер (Stockfish 18)».
+- `coopPgn({moves, teamColor, team, result, game})`: Event «Вдвоём против Фишера», team «Аня и Борис» vs
+  `BOSS_PGN_NAME` «Stockfish 18 («Бобби Фишер», полная сила)» (= DESIGN `pgnName`; Разбор shows «Фишер (Stockfish 18)»).
 
 ### `CoopGame` (network)
 ```ts
@@ -840,3 +841,38 @@ Exported for coop.ts (behaviour unchanged): `matchSeat` / `bindSeat` / `validSea
   the ordinary join field, Space skip, identical taunts, path «через ретранслятор», host closes while Fischer is to move
   → «Фишер ждёт хозяина партии» → host returns via the menu → Fischer moves. Profile-above-board checked at 1400×900
   and 390×844 in light and dark. Screenshots → `/mnt/project-files/chess/screenshots/round5-ui/`.
+
+## Round 5 — fixes after the tester (BUG-031…041), desktop 1.2.0
+
+- **Taunt log** (`coop.ts`): `TauntContext.said: {id, ply, event}[]` — the last 32 lines of the game with their ply,
+  persisted (`said` in `khod:coop.v1` / `coop.local.v1`) and also filled from the partner's published taunts. Used by
+  `fischerCatalogue` for the quote gap (16 plies, survives reloads / hand-overs) and by the core for the swing gap:
+  `winning`/`losing` at most once per `SWING_GAP_PLIES` = 20 (`teamMoveEvent(mv, verdict, trend, {ply, lastSwing})`).
+- **One reaction per team ply across engine hand-overs**: a published reaction (`REACTION_EVENTS`) at ply n sets
+  `reacted ≥ n` on whoever receives it; `react()` re-checks after the classification.
+- **Who resigned**: `CoopState.resignedBy` / `CoopLocalState.resignedBy` (`CoopLocal.resign(by?)`, the screen passes the
+  player to move). End card eyebrow: «Миша сдал партию · 2-й ход» / «Аня сдала партию» / «Вы сдали партию»
+  (`resignedPhrase()` in `screens/fischer.ts`: -а/-я → feminine except male diminutives; Саша/Женя → «Саша — сдача
+  партии»); no «· N-й ход» before the first move.
+- **Start line** is only the intro's content: never a bubble for the players (spectators: bubble). The partner's
+  rematch card waits for the holder's line (≤ 4 s, +1.2 s after it arrives) → identical bubbles on both screens.
+- **Cutscene focus** (`Cutscene`): focus into the dialog (Пропустить / «Начать · N» / the dialog on the rematch card),
+  Tab trapped, focus to the turn pill (`tabindex=-1`, role=status) at the end (`focusAfter`).
+- **Layout**: desktop bubble slot reserved at `--fi-slot-h: 84px` (14 px text; two-line quote + source / three-line
+  line), `--fi-prof-h: 124px`, board size `100vh − 56 − 48 − prof − 60` → at 1400×900 board 612 px, pill ends at 876,
+  the board never moves with a bubble; narrow column (< 560 px): the name block hides while a bubble is shown. Phone:
+  bubble `pointer-events: none` (taps reach the squares) and hidden when the team's turn starts; the turn pill is
+  shown on phone too (32 px under the board) so the out-of-turn shake is visible.
+- **PGN**: Black/White tag of the boss = «Stockfish 18 («Бобби Фишер», полная сила)».
+- **Quote source** (`q-good-moves`, cutscene «— цитата, 1972»): primary source confirmed — The New York Times,
+  4 July 1972, pp. 1, 14, Peter Kihss, «Fischer Leaves for Iceland After Briton Adds to Prize» (Edward Winter, Chess
+  Notes C.N. 5830); the comment in `design/fischer.ts` cites it. The year stays.
+- `tests/e2e/record-cutscene.mjs [outdir]`: records the cutscene video (dist/, 1280×800 dark) — helper, not a test.
+- Own tests adjusted to the fixes: `coop.test.ts` PGN tag, `fischer-ui.mjs` resign card «Миша сдал партию».
+- Verified: tsc clean; vitest 379/379 (incl. coop-tester 32/32); builds dist / dist-web / dist-web-local /
+  dist-web-relay / AppImage 1.2.0; e2e: tester-r5-fischer 96/96, fischer-ui 69/69, game-end-history, hint-count,
+  play-flows, races, review-train, round2-ui, storage-denied, tester-r2-board (one load-related failure of the drag
+  check on the first run, then 46/46 twice), tester-r2-menu, tester-r2-online, visual, p2p-online, relay-online,
+  tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron (AppImage 1.2.0) under `xvfb-run -a`;
+  boss-tester passes.
+

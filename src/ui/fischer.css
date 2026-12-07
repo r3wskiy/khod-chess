@@ -19,12 +19,23 @@
 .fp-live > .fp.out { opacity: 0; }
 
 /* ---------------------------------------------------------------- game layout */
-.screen-fischer { --fi-prof-h: 92px; }
+/* --fi-slot-h: the bubble slot is reserved at its full height (a two-line quote + «— цитата» or a three-line line),
+   so a bubble never changes the profile's height and the board never jumps (BUG-035). --fi-prof-h = the profile's
+   real height: 10 + slot + 2 + disclaimer 17 + 8 + borders. Below the board: 12 gap + 36 pill + 12. */
+.screen-fischer { --fi-slot-h: 84px; --fi-prof-h: 124px; }
 .fi-game {
-  --board-size: min(calc(100vh - 56px - 48px - var(--fi-prof-h) - 56px), calc(100vw - 420px - 96px), 760px);
+  --board-size: min(calc(100vh - 56px - 48px - var(--fi-prof-h) - 60px), calc(100vw - 420px - 96px), 760px);
   display: grid; grid-template-columns: auto minmax(320px, 400px); gap: var(--s5); padding: var(--s5); align-items: start; justify-content: center;
 }
 .fi-col { display: flex; flex-direction: column; gap: 12px; width: var(--board-size); min-width: 0; position: relative; }
+/* a narrow column (small desktop windows): while a bubble is shown the name block steps aside so the line has room
+   (the row keeps its reserved height: nothing below moves) */
+@media (min-width: 700px) {
+  .fi-col { container: fi-col / inline-size; }
+  @container fi-col (max-width: 560px) {
+    .fi-prof:has(.fi-slot.has-bubble) .fi-pname { display: none; }
+  }
+}
 .fi-bwrap { position: relative; }
 .fi-bwrap .board { --turn-c: transparent; transition: box-shadow 160ms linear; border-radius: var(--r-sm); }
 .fi-bwrap .board.turn { box-shadow: 0 0 0 3px var(--turn-c); }
@@ -52,7 +63,7 @@
 .fi-str i { width: 6px; height: 6px; border-radius: 50%; background: var(--gold); display: inline-block; }
 .fi-str-m { display: none; }
 .fi-disc { grid-column: 2 / -1; grid-row: 2; font-size: 12px; color: var(--text-3); line-height: 1.35; margin: 0; }
-.fi-slot { grid-column: 3; grid-row: 1; position: relative; min-height: 56px; display: flex; align-items: center; min-width: 0; }
+.fi-slot { grid-column: 3; grid-row: 1; position: relative; height: var(--fi-slot-h); display: flex; align-items: center; min-width: 0; }
 .fi-idle { display: flex; align-items: center; gap: var(--s2); color: var(--text-3); font-size: 14px; padding-left: 4px; }
 .fi-slot.has-bubble .fi-idle { display: none; }
 .fi-dots { display: inline-flex; gap: 3px; }
@@ -62,13 +73,13 @@
 
 /* speech bubble (tail toward the portrait: left on desktop, up on phone) */
 .fi-bubble {
-  position: relative; background: var(--surface-2); color: var(--text); border-radius: 14px; padding: 9px 14px 10px; margin-left: 8px;
-  font-size: 15px; font-weight: 500; line-height: 1.4; cursor: pointer; max-width: 100%;
+  position: relative; background: var(--surface-2); color: var(--text); border-radius: 14px; padding: 8px 13px 9px; margin-left: 8px;
+  font-size: 14px; font-weight: 500; line-height: 1.35; cursor: pointer; max-width: 100%; flex: none;
   transform-origin: -8px 50%; animation: khod-bubble var(--t-bubble-in) var(--ease-pop, cubic-bezier(.3, 1.4, .5, 1)) both;
 }
 .fi-bubble::before { content: ''; position: absolute; left: -6px; top: calc(50% - 7px); width: 14px; height: 14px; background: inherit; transform: rotate(45deg); border-radius: 0 0 0 3px; }
 .fi-bubble.quote { background: var(--gold-soft); }
-.fi-bubble .src { display: block; margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--gold-ink); letter-spacing: .02em; }
+.fi-bubble .src { display: block; margin-top: 2px; font-size: 12px; line-height: 1.3; font-weight: 600; color: var(--gold-ink); letter-spacing: .02em; }
 .fi-bubble.leaving { animation: khod-bubble-out var(--t-bubble-out) linear both; }
 .fi-bubble.still { animation: none; }
 .fi-caret { display: inline-block; width: 2px; height: 1.05em; background: currentColor; vertical-align: -2px; margin-left: 1px; animation: khod-caret .9s steps(1) infinite; }
@@ -80,6 +91,7 @@
 .fi-pill { height: 36px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 5px; border-radius: 99px; width: max-content; max-width: 100%;
   background: var(--surface-2); color: var(--text); font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; }
 .fi-pill:empty { visibility: hidden; }
+.fi-pill:focus:not(:focus-visible) { outline: none; }
 .fi-pill small { font-weight: 400; color: var(--text-2); font-size: 14px; overflow: hidden; text-overflow: ellipsis; }
 .fi-pill .av { width: 26px; height: 26px; font-size: 12px; }
 .fi-pill .fp { width: 28px; height: 28px; }
@@ -142,6 +154,7 @@
 .fi-info-body .fi-title { margin: 0; }
 
 /* ---------------------------------------------------------------- cutscene */
+.fi-stage:focus { outline: none; }
 .fi-stage { position: fixed; inset: 0; z-index: 100; background-color: var(--stage-bg); color: var(--stage-ink); overflow: hidden; font-family: var(--font-ui); opacity: 0; user-select: none; }
 body.fi-cut-on { overflow: hidden; }
 .fi-stage .vign { position: absolute; inset: 0; background: radial-gradient(120% 90% at 50% 40%, transparent 55%, rgba(0, 0, 0, .55)); pointer-events: none; }
@@ -242,15 +255,22 @@ body.fi-cut-on { overflow: hidden; }
   .fi-pname .fi-str { display: none; }
   .fi-prof > .fi-str-m { display: inline-flex; grid-column: 3; grid-row: 1; margin: 0; font-size: 11px; padding: 5px 7px; }
   .fi-disc { grid-column: 1 / -1; grid-row: 2; font-size: 11px; margin-top: 2px; }
-  .fi-slot { position: absolute; left: 10px; right: 10px; top: calc(100% + 8px); min-height: 0; grid-column: auto; grid-row: auto; display: block; pointer-events: none; }
+  .fi-slot { position: absolute; left: 10px; right: 10px; top: calc(100% + 8px); min-height: 0; height: auto; grid-column: auto; grid-row: auto; display: block; pointer-events: none; }
   .fi-slot .fi-idle { display: none; }
-  .fi-bubble { pointer-events: auto; margin-left: 0; box-shadow: 0 0 0 1px var(--line); transform-origin: 26px -8px; }
+  /* the bubble overlays the board's top ranks: taps go through to the squares (BUG-036); it hides itself when the
+     team's turn starts (screens/fischer.ts) */
+  .fi-slot, .fi-slot * { pointer-events: none; }
+  .fi-bubble { margin-left: 0; box-shadow: 0 0 0 1px var(--line); transform-origin: 26px -8px; cursor: default; }
   /* the end card already repeats the final line: no bubble over it */
   .fi-has-end .fi-bubble { display: none; }
   .fi-bubble::before { left: 22px; top: -7px; border-radius: 3px 0 0 0; box-shadow: -1px -1px 0 0 var(--line); }
   .fi-bwrap .board { border-radius: 0; }
   .fi-bwrap .board.turn { box-shadow: 0 -3px 0 0 var(--turn-c), 0 3px 0 0 var(--turn-c); }
-  .fi-pill { display: none; }
+  /* the pill stays on phone (compact): whose turn + the shake for an out-of-turn tap (BUG-037) */
+  .fi-pill { height: 32px; margin: 8px var(--s3) 0; font-size: 14px; }
+  .fi-pill small { font-size: 13px; }
+  .fi-pill .av { width: 24px; height: 24px; font-size: 11px; }
+  .fi-pill .fp { width: 26px; height: 26px; }
   .fi-side { padding: var(--s3) var(--s3) var(--s5); gap: var(--s3); }
   .fi-team { order: -2; padding: 0; border: 0; background: transparent; gap: 8px; }
   .fi-team-top { display: none; }

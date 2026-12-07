@@ -271,7 +271,7 @@ export function createReviewScreen(): Screen {
     headPanel.hidden = false;
     const hd = loaded.headers;
     const name = (n: string | undefined, fallback: string) =>
-      !n || n === '?' ? fallback : n.replace(/^Stockfish 18 \(уровень (\d), ~\d+\)$/, 'Stockfish · ур. $1');
+      !n || n === '?' ? fallback : n.replace(/^Stockfish 18 \(уровень (\d), ~\d+\)$/, 'Stockfish · ур. $1').replace(/^Stockfish 18 \(«Бобби Фишер», полная сила\)$/, 'Фишер (Stockfish 18)');
     const title = loaded.fenOnly ? 'Позиция из FEN' : `${name(hd.White, 'Белые')} — ${name(hd.Black, 'Чёрные')}`;
     const sub = loaded.fenOnly
       ? `Ход ${colorName(loaded.startFen.split(' ')[1] as 'w' | 'b', 'gen')}`

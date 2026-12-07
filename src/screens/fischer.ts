@@ -122,6 +122,7 @@ interface UState {
   taunt: Taunt | null;
   bossThinking: boolean;
   verdicts: Record<number, MoveClass>;
+  resignedBy: Seat | null;
   rematch: { me: boolean; partner: boolean };
   canTakeOver: boolean;
   partnerAwayMs: number;
@@ -151,6 +152,7 @@ function stateOf(src: Src): UState {
       taunt: s.taunt,
       bossThinking: s.bossThinking,
       verdicts: s.verdicts,
+      resignedBy: s.resignedBy,
       rematch: { me: false, partner: false },
       canTakeOver: false,
       partnerAwayMs: 0,
@@ -178,6 +180,7 @@ function stateOf(src: Src): UState {
     taunt: s.taunt,
     bossThinking: s.bossThinking,
     verdicts: s.verdicts,
+    resignedBy: s.resignedBy,
     rematch: s.rematch,
     canTakeOver: s.canTakeOver,
     partnerAwayMs: s.partnerAwayMs,
@@ -190,6 +193,13 @@ function stateOf(src: Src): UState {
   };
 }
 
+const phoneLayout = () => {
+  try {
+    return window.matchMedia('(max-width: 699px)').matches;
+  } catch {
+    return false;
+  }
+};
 const colorWord = (c: Color, form: 'nom' | 'ins' = 'nom') => (form === 'ins' ? (c === 'w' ? 'белыми' : 'чёрными') : c === 'w' ? 'белые' : 'чёрные');
 const fmtAway = (ms: number) => {
   const s = Math.max(0, Math.floor(ms / 1000));
@@ -198,6 +208,22 @@ const fmtAway = (ms: number) => {
 /** «1. e4» / «7… Кf6» */
 const moveLabel = (ply1: number, san: string) => `${Math.floor((ply1 - 1) / 2) + 1}${ply1 % 2 ? '.' : '…'}${sanRu(san)}`;
 const movetext = (pgn: string) => pgn.replace(/\[[^\]]*\]\s*/g, '').trim();
+
+/** Russian diminutives / names in -а/-я that are male (the default for -а/-я is female). */
+const MALE_A = new Set(
+  'миша гриша паша ваня петя коля толя костя витя федя дима вова лёва лева лёша леша алёша алеша гоша гена боря юра серёжа сережа стёпа степа тёма тема даня митя яша лёня леня жора сава никита илья кузьма фома лука савва данила гаврила'
+    .split(' '),
+);
+/** Either: the verb form is not guessed. */
+const ANY_A = new Set('саша саня женя валя слава шура'.split(' '));
+/** DESIGN «Аня сдала партию»: «Миша сдал партию» / «Вы сдали партию»; a name of either gender (Саша) → «Саша — сдача партии». */
+export function resignedPhrase(name: string, me: boolean): string {
+  if (me) return 'Вы сдали партию';
+  const first = (name.trim().split(/\s+/)[0] ?? '').toLowerCase();
+  if (ANY_A.has(first) || /ь$/.test(first)) return `${name} — сдача партии`;
+  const female = /[ая]$/.test(first) && !MALE_A.has(first);
+  return `${name} ${female ? 'сдала' : 'сдал'} партию`;
+}
 
 // ---------------------------------------------------------------- the screen
 
@@ -210,7 +236,7 @@ class FischerView {
   private board: Board;
   private profile = new BossProfile();
   private moveList = new MoveList('Ходов пока нет.');
-  private pill = h('div.fi-pill', { role: 'status' });
+  private pill = h('div.fi-pill', { role: 'status', tabindex: '-1' });
   private bwrap: HTMLElement;
   private endHost = h('div.fi-endhost');
   private side: HTMLElement;
@@ -233,7 +259,9 @@ class FischerView {
   private infoSig = '';
   private tickTimer = 0;
   private lastTaunt: { q: number; game: number } | null = null;
-  private resignBtn = confirmButton('Сдаться', 'Точно сдаться?', 'btn-ghost btn-danger', () => this.src?.g.resign());
+  private resignBtn = confirmButton('Сдаться', 'Точно сдаться?', 'btn-ghost btn-danger', () => this.resign());
+  /** last turn kind seen by render (phone: the bubble hides when the team's turn starts) */
+  private lastTurnKind: string | null = null;
   private note = '';
   private noteTimer = 0;
   private superseded = false;
@@ -380,6 +408,15 @@ class FischerView {
     return a === 'boss' ? undefined : this.seatName(st, a);
   }
 
+  private resign() {
+    const src = this.src;
+    if (!src) return;
+    if (src.kind === 'online') return src.g.resign();
+    // one device: the player whose turn it is pressed it (during Fischer's turn: the team)
+    const t = src.g.getState().turn;
+    src.g.resign(t?.kind === 'team' ? t.seat : null);
+  }
+
   // ------------------------------------------------------------ events
 
   private onTaunt(t: Taunt) {
@@ -389,11 +426,13 @@ class FischerView {
     this.lastTaunt = { q: t.q, game: st.game };
     const r = resolveTaunt(t, { a: st.hostName, b: st.guestName, p: this.moverOf(st, t) });
     if (!r) return;
-    // the intro shows the challenge itself
+    // the intro shows the challenge itself; a players' start line is never a bubble (it would be one on one screen
+    // only — the engine holder's intro always gets it in time, the partner's may already be over)
     if (t.event === 'start' && this.cut?.running) {
       this.cut.setDare(r.text);
       return;
     }
+    if (t.event === 'start' && st.role !== 'spectator') return;
     this.profile.say({ ...r, id: t.id, q: t.q });
     if (this.endSig) this.render();
   }
@@ -431,8 +470,11 @@ class FischerView {
       dare,
       team,
       rematch: e.game > 0,
+      // the partner's rematch card waits for the holder's challenge line (identical on both screens)
+      awaitDare: !taunt && !holder,
       bossColor: e.teamColor === 'w' ? 'b' : 'w',
       target: () => this.profile.pwrap,
+      focusAfter: () => (this.src === src ? this.pill : null),
       onDone: () => {
         if (this.cut === cut) this.cut = null;
         this.profile.pwrap.style.visibility = '';
@@ -597,6 +639,11 @@ class FischerView {
     clear(this.pill, ...pill);
     this.profile.setStatus(status, thinking);
     this.profile.el.classList.toggle('thinking', st.bossThinking);
+    // phone: the bubble overlays the board's top ranks — it never takes taps (CSS) and goes away when the team is
+    // to move, so the squares are clear for the move
+    const turnKind = st.result ? 'over' : (turn?.kind ?? null);
+    if (turnKind === 'team' && this.lastTurnKind !== 'team' && phoneLayout()) this.profile.hideBubble();
+    this.lastTurnKind = turnKind;
 
     this.renderTeam(st, me);
     this.renderBanners(st, me);
@@ -714,7 +761,9 @@ class FischerView {
       parts.push(`Лучший ход команды — ${moveLabel(best, sans[best - 1])}${who ? ` (${who})` : ''}.`);
     }
     parts.push(blunders ? `Зевков: ${blunders}.` : Object.keys(st.verdicts).length ? 'Без зевков — уже неплохо.' : 'Фишер не прощает ошибок.');
-    const eyebrow = r.reason === 'resign' ? `Команда сдалась · ${moveNo}-й ход` : `${REASON_LABELS[r.reason]} · ${moveNo}-й ход`;
+    // DESIGN: «Аня сдала партию» instead of the eyebrow; no move number before the first move
+    const head = r.reason === 'resign' ? (st.resignedBy ? resignedPhrase(this.seatName(st, st.resignedBy), st.resignedBy === me) : 'Команда сдалась') : REASON_LABELS[r.reason];
+    const eyebrow = n > 0 ? `${head} · ${moveNo}-й ход` : head;
     return { kind: 'loss', eyebrow, title: 'Фишер победил', text: parts.join(' ') };
   }
 

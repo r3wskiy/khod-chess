@@ -230,7 +230,7 @@ describe('CoopGame', () => {
       expect(list).toHaveLength(1);
       expect(list[0]).toMatchObject({ result: '0-1', playerColor: 'w', mode: 'coop', plies: 4 });
       expect(list[0].pgn).toContain('[White "Аня и Борис"]');
-      expect(list[0].pgn).toContain('[Black "Фишер (Stockfish 18)"]');
+      expect(list[0].pgn).toContain('[Black "Stockfish 18 («Бобби Фишер», полная сила)"]');
     }
     expect(H.g.getState().taunt?.id).toMatch(/^loss\./);
     // both reload: nothing is saved again, no gameover / bothConnected replay

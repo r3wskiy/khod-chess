@@ -72,6 +72,8 @@ export type Author = Seat | 'boss';
 
 export const coopRoomName = (code: string) => 'f-' + code;
 export const BOSS_NAME = 'Фишер';
+/** PGN tag of the boss = design/fischer.ts FISCHER_PROFILE.pgnName («имя движка оставить честным»). */
+export const BOSS_PGN_NAME = 'Stockfish 18 («Бобби Фишер», полная сила)';
 export const LOCAL_NAMES: [string, string] = ['Игрок 1', 'Игрок 2'];
 
 const moverOf = (ply: number): Color => (ply % 2 === 0 ? 'w' : 'b');
@@ -174,7 +176,34 @@ export interface TauntContext {
   lastId: string | null;
   /** the last ≤ 5 lines of this game, oldest first (for a catalogue that avoids recent repeats) */
   recentIds: string[];
+  /** the last ≤ 32 lines of this game with the ply they were said at, oldest first (persisted: survives reloads and
+   *  engine hand-overs — e.g. for «a quote at most once per N plies») */
+  said?: readonly SaidLine[];
 }
+export interface SaidLine {
+  id: string;
+  ply: number;
+  event: TauntEvent;
+}
+export const SAID_MAX = 32;
+/** Team-move reaction events (said by the engine holder at the start of the boss turn, `ply` = the boss's ply). */
+export const REACTION_EVENTS: readonly TauntEvent[] = ['move', 'check', 'queen', 'castle', 'winning', 'losing'];
+/** DESIGN: «team_winning / team_losing … не чаще раза в 10 ходов». */
+export const SWING_GAP_PLIES = 20;
+const cleanSaid = (x: unknown): SaidLine[] =>
+  Array.isArray(x)
+    ? x
+        .filter((e): e is SaidLine => !!e && typeof e.id === 'string' && Number.isInteger(e.ply) && (TAUNT_EVENTS as string[]).includes(e.event))
+        .map((e) => ({ id: e.id, ply: e.ply, event: e.event }))
+        .slice(-SAID_MAX)
+    : [];
+const addSaid = (log: SaidLine[], t: { id: string; ply: number; event: TauntEvent }): SaidLine[] =>
+  [...log, { id: t.id, ply: t.ply, event: t.event }].slice(-SAID_MAX);
+/** Ply of the last winning/losing line in the log (null = none). */
+const lastSwingPly = (log: readonly SaidLine[]): number | null => {
+  for (let i = log.length - 1; i >= 0; i--) if (log[i].event === 'winning' || log[i].event === 'losing') return log[i].ply;
+  return null;
+};
 /** The persona's catalogue (design/fischer.ts): candidate line ids for a situation (null / [] = stay silent). */
 export type TauntCatalogue = (ctx: TauntContext) => string | readonly string[] | null | undefined;
 
@@ -222,11 +251,14 @@ export function teamMoveEvent(
   mv: { flags: string; captured?: string; san: string },
   verdict: MoveVerdict | null,
   trend: { state: 'even' | 'up' | 'down' },
+  /** plies played now and the ply of the last swing line: a swing at most once per SWING_GAP_PLIES */
+  gap?: { ply: number; lastSwing: number | null },
 ): TauntEvent {
   let swing: TauntEvent | null = null;
   if (verdict) {
     if (verdict.teamWin >= WIN_UP && trend.state !== 'up') swing = 'winning';
     else if (verdict.teamWin <= WIN_DOWN && trend.state !== 'down') swing = 'losing';
+    if (swing && gap && gap.lastSwing !== null && gap.ply - gap.lastSwing < SWING_GAP_PLIES) swing = null;
     trend.state = verdict.teamWin >= WIN_UP ? 'up' : verdict.teamWin <= WIN_DOWN ? 'down' : trend.state === 'up' && verdict.teamWin < 55 ? 'even' : trend.state === 'down' && verdict.teamWin > 35 ? 'even' : trend.state;
   }
   if (mv.san.includes('+')) return 'check';
@@ -241,7 +273,7 @@ export function endEvent(r: OnlineResult, teamColor: Color): TauntEvent {
 }
 
 /** PGN of a coop game (team names joined by « и »). */
-export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: string[]; bossName?: string; result: OnlineResult | null; game?: number; event?: string }): string {
+export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: string[]; /** PGN tag of the boss (default BOSS_PGN_NAME) */ bossName?: string; result: OnlineResult | null; game?: number; event?: string }): string {
   const c = new Chess();
   for (const u of o.moves) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
   const d = new Date();
@@ -250,7 +282,7 @@ export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: s
   c.setHeader('Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
   c.setHeader('Round', String((o.game ?? 0) + 1));
   const team = pgnTagValue(o.team.filter(Boolean).join(' и ') || 'Команда');
-  const boss = pgnTagValue(`${o.bossName ?? BOSS_NAME} (Stockfish 18)`);
+  const boss = pgnTagValue(o.bossName ?? BOSS_PGN_NAME);
   c.setHeader('White', o.teamColor === 'w' ? team : boss);
   c.setHeader('Black', o.teamColor === 'b' ? team : boss);
   c.setHeader('Result', o.result?.result ?? '*');
@@ -436,6 +468,8 @@ export interface CoopState {
   bossThinking: boolean;
   /** classifications of team plies (ply number 1-based → class), as published with taunts */
   verdicts: Record<number, MoveClass>;
+  /** the game ended by a resignation: the seat that resigned (null = unknown / not a resignation) */
+  resignedBy: Seat | null;
   /** who runs the engine now / who plays all team moves (null = both, alternating) */
   engineHolder: Seat;
   solo: Seat | null;
@@ -536,6 +570,7 @@ interface CoopSaved {
   /** highest taunt q announced to this client (no replay after reload) */
   tauntSeen: number;
   recent?: string[];
+  said?: SaidLine[];
   /** engine holder: last team ply reacted to / game whose end was taunted */
   reacted: number;
   endTaunt: number;
@@ -615,6 +650,7 @@ export class CoopGame extends Emitter<CoopEvents> {
   private epochs: Epoch[] = [];
   private taunt: Taunt | null = null;
   private tauntSeen = 0;
+  private said: SaidLine[] = [];
   private recent: string[] = [];
   private reacted = -1;
   private endTaunt = -1;
@@ -774,6 +810,7 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.taunt = null;
     this.tauntSeen = 0;
     this.recent = [];
+    this.said = [];
     this.reacted = -1;
     this.endTaunt = -1;
     this.verdicts = {};
@@ -812,6 +849,7 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.taunt = s.taunt && typeof s.taunt.id === 'string' ? { ...s.taunt } : null;
     this.tauntSeen = isInt(s.tauntSeen) ? s.tauntSeen : 0;
     this.recent = Array.isArray(s.recent) ? s.recent.filter((x) => typeof x === 'string').slice(-5) : [];
+    this.said = cleanSaid(s.said);
     this.reacted = typeof s.reacted === 'number' ? s.reacted : -1;
     this.endTaunt = typeof s.endTaunt === 'number' ? s.endTaunt : -1;
     this.met = typeof s.met === 'number' ? s.met : -1;
@@ -923,7 +961,7 @@ export class CoopGame extends Emitter<CoopEvents> {
   }
   pgn(): string {
     const st = this.getState();
-    return coopPgn({ moves: st.moves, teamColor: st.teamColor ?? 'w', team: [st.hostName, st.guestName], bossName: this.bossName, result: st.result, game: st.game });
+    return coopPgn({ moves: st.moves, teamColor: st.teamColor ?? 'w', team: [st.hostName, st.guestName], result: st.result, game: st.game });
   }
 
   private memo: { moves: string[]; chess: Chess } = { moves: [], chess: new Chess() };
@@ -1007,6 +1045,7 @@ export class CoopGame extends Emitter<CoopEvents> {
       taunt: this.role === 'spectator' ? this.spec.taunt : this.taunt,
       bossThinking: this.bossThinkingNow(),
       verdicts: { ...this.verdicts },
+      resignedBy: this.resignedBy(),
       engineHolder: e.eng,
       solo: e.solo,
       canTakeOver: this.canTakeOver(now),
@@ -1041,6 +1080,20 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.emit('move', { uci: real, san: full.san, ply: this.moves.length, color: full.color, by: this.role as Seat, name: this.name, mine: true });
     this.afterChange();
     return full.san;
+  }
+
+  /** The seat whose resignation ended the game (DESIGN «Аня сдала партию»), null if it did not end by one. */
+  private resignedBy(): Seat | null {
+    const r = this.result;
+    if (!r || r.reason !== 'resign') return null;
+    if (this.role === 'spectator') {
+      if (this.spec.host?.resign === r.ply) return 'host';
+      if (this.spec.guest?.resign === r.ply) return 'guest';
+      return null;
+    }
+    const me = this.role as Seat;
+    if (this.resignPly === r.ply) return me;
+    return me === 'host' ? 'guest' : 'host';
   }
 
   /** Resign for the team. */
@@ -1437,6 +1490,10 @@ export class CoopGame extends Emitter<CoopEvents> {
   private setTaunt(t: Taunt) {
     this.taunt = { ...t };
     this.recent = [...this.recent, t.id].slice(-5);
+    this.said = addSaid(this.said, t);
+    // a published reaction to the team move before ply t.ply: whoever computed it, it is not said again
+    // (e.g. the host taking the engine back after the guest's engine already reacted)
+    if (REACTION_EVENTS.includes(t.event) && t.ply > this.reacted) this.reacted = t.ply;
     if (t.moveClass && t.event !== 'start' && t.ply > 0) this.verdicts[t.ply] = t.moveClass;
     if (t.q > this.tauntSeen) {
       this.tauntSeen = t.q;
@@ -1658,10 +1715,10 @@ export class CoopGame extends Emitter<CoopEvents> {
     const uci = this.moves[n - 1];
     const mv = before.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
     const verdict = this.boss?.classify ? await this.boss.classify(fenBefore, uci, { signal: job.ac.signal }) : null;
-    if (this.stale(job)) return;
+    if (this.stale(job) || this.reacted >= n) return;
     this.reacted = n;
     const seat = authorOf(n - 1, tc, this.game, this.epochs) as Seat;
-    const ev = teamMoveEvent(mv, verdict, this.trend);
+    const ev = teamMoveEvent(mv, verdict, this.trend, { ply: n, lastSwing: lastSwingPly(this.said) });
     if (!this.say(ev, verdict?.cls ?? null, this.nameOf(seat)) && verdict) {
       // silent catalogue: still share the classification
       this.verdicts[n] = verdict.cls;
@@ -1683,6 +1740,7 @@ export class CoopGame extends Emitter<CoopEvents> {
       game: this.game,
       lastId: this.taunt?.id ?? null,
       recentIds: [...this.recent],
+      said: [...this.said],
     };
     const id = pickTaunt(this.catalogue, ctx, this.random);
     if (!id) return false;
@@ -1844,6 +1902,7 @@ export class CoopGame extends Emitter<CoopEvents> {
       taunt: this.taunt,
       tauntSeen: this.tauntSeen,
       recent: [...this.recent],
+      said: [...this.said],
       reacted: this.reacted,
       endTaunt: this.endTaunt,
       met: this.met,
@@ -1876,6 +1935,8 @@ export interface CoopLocalState {
   taunt: Taunt | null;
   bossThinking: boolean;
   verdicts: Record<number, MoveClass>;
+  /** the player who resigned for the team (null = unknown / not a resignation) */
+  resignedBy: Seat | null;
 }
 export interface CoopLocalEvents {
   change: CoopLocalState;
@@ -1903,8 +1964,10 @@ interface LocalSaved {
   names: [string, string];
   moves: string[];
   resign: number | null;
+  resignBy?: Seat | null;
   taunt: Taunt | null;
   recent?: string[];
+  said?: SaidLine[];
   reacted: number;
   verdicts: Record<number, MoveClass>;
   saved: boolean;
@@ -1930,9 +1993,11 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
   private names: [string, string] = [...LOCAL_NAMES];
   private moves: string[] = [];
   private resignPly: number | null = null;
+  private resignBy: Seat | null = null;
   private taunt: Taunt | null = null;
   private reacted = -1;
   private recent: string[] = [];
+  private said: SaidLine[] = [];
   private verdicts: Record<number, MoveClass> = {};
   private saved = false;
   private result: EndedResult | null = null;
@@ -1976,8 +2041,10 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     this.names = Array.isArray(s.names) && s.names.length === 2 ? [String(s.names[0]), String(s.names[1])] : [...LOCAL_NAMES];
     this.moves = [...s.moves];
     this.resignPly = isInt(s.resign) ? s.resign : null;
+    this.resignBy = s.resignBy === 'host' || s.resignBy === 'guest' ? s.resignBy : null;
     this.taunt = s.taunt ?? null;
     this.recent = Array.isArray(s.recent) ? s.recent.filter((x) => typeof x === 'string').slice(-5) : [];
+    this.said = cleanSaid(s.said);
     this.reacted = typeof s.reacted === 'number' ? s.reacted : -1;
     this.verdicts = s.verdicts ?? {};
     this.saved = !!s.saved;
@@ -2022,7 +2089,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     return this.c.fen();
   }
   pgn() {
-    return coopPgn({ moves: this.moves, teamColor: this.teamColor(), team: this.names, bossName: this.bossName, result: this.result ? publicResult(this.result) : null, game: this.game, event: 'Вдвоём против Фишера (одно устройство)' });
+    return coopPgn({ moves: this.moves, teamColor: this.teamColor(), team: this.names, result: this.result ? publicResult(this.result) : null, game: this.game, event: 'Вдвоём против Фишера (одно устройство)' });
   }
 
   getState(): CoopLocalState {
@@ -2037,6 +2104,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       taunt: this.taunt,
       bossThinking: !!this.job,
       verdicts: { ...this.verdicts },
+      resignedBy: this.result?.reason === 'resign' ? this.resignBy : null,
     };
   }
 
@@ -2066,9 +2134,11 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     return mv.san;
   }
 
-  resign() {
+  /** Resign for the team; `by` = the player who pressed it (shown on the end card), if known. */
+  resign(by: Seat | null = null) {
     if (this.result || this.disposed) return;
     this.resignPly = this.moves.length;
+    this.resignBy = by === 'host' || by === 'guest' ? by : null;
     this.step();
   }
 
@@ -2077,8 +2147,10 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     this.game = game;
     this.moves = [];
     this.resignPly = null;
+    this.resignBy = null;
     this.taunt = null;
     this.recent = [];
+    this.said = [];
     this.reacted = -1;
     this.verdicts = {};
     this.saved = false;
@@ -2160,7 +2232,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
         this.reacted = n;
         const seat = teamSeat(n - 1, this.game);
         if (verdict) this.verdicts[n] = verdict.cls;
-        this.say(teamMoveEvent(mv, verdict, this.trend), verdict?.cls ?? null, this.seatName(seat));
+        this.say(teamMoveEvent(mv, verdict, this.trend, { ply: n, lastSwing: lastSwingPly(this.said) }), verdict?.cls ?? null, this.seatName(seat));
         this.emitChange();
       }
       const uci = await this.boss.move(this.c.fen(), { signal: job.ac.signal, startedAt });
@@ -2192,10 +2264,12 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       game: this.game,
       lastId: this.taunt?.id ?? null,
       recentIds: [...this.recent],
+      said: [...this.said],
     };
     const id = pickTaunt(this.catalogue, ctx, this.random);
     if (!id) return;
     this.recent = [...this.recent, id].slice(-5);
+    this.said = addSaid(this.said, { id, ply: this.moves.length, event });
     this.taunt = { q: (this.taunt?.q ?? 0) + 1, ply: this.moves.length, id, event, moveClass };
     this.emit('taunt', { ...this.taunt });
   }
@@ -2208,8 +2282,10 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       names: this.names,
       moves: this.moves,
       resign: this.resignPly,
+      resignBy: this.resignBy,
       taunt: this.taunt,
       recent: this.recent,
+      said: this.said,
       reacted: this.reacted,
       verdicts: this.verdicts,
       saved: this.saved,
