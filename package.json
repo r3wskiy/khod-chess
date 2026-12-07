@@ -1,0 +1,30 @@
+{
+  "name": "khod",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:engine": "node tests/engine.node.mjs",
+    "build:web": "tsc && vite build --mode web",
+    "preview:web": "vite preview --mode web --outDir dist-web",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "devDependencies": {
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/onest": "^5.3.2",
+    "peer": "^1.0.2",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "peerjs": "^1.5.5"
+  },
+  "license": "GPL-3.0-or-later",
+  "description": "Ход — шахматный тренер"
+}

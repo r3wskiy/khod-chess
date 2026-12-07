@@ -1,0 +1,268 @@
+/* «Ход» — design tokens. Import once: import '../design/tokens.css'
+   Theme: follows the OS by default; force with <html data-theme="light|dark">.
+   Board: <html data-board="malachite|graphite|birch"> (malachite is the default). */
+
+@import url('https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- type ---------- */
+  --font-ui: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-num: 40px;           /* big stat numbers (accuracy) */
+  --lh: 1.45;
+
+  /* ---------- space / shape ---------- */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --tap: 44px;              /* minimum touch target */
+  --hairline: 1px;
+  --board-size: min(88vh, 60vw);
+  --panel-w: minmax(320px, 420px);
+
+  /* ---------- surface colours (light, dark) ---------- */
+  --bg:          light-dark(#f3f4f1, #141617);
+  --surface:     light-dark(#ffffff, #1c1f21);
+  --surface-2:   light-dark(#eaece7, #24282a);   /* inset, hover, move-list zebra */
+  --line:        light-dark(#d9dcd5, #33383b);   /* hairlines */
+  --text:        light-dark(#16191b, #e8eae6);
+  --text-2:      light-dark(#5b6266, #9aa2a6);   /* secondary */
+  --text-3:      light-dark(#8a9196, #6c7479);   /* tertiary, move numbers */
+
+  /* accent: malachite green — the one brand colour */
+  --accent:      light-dark(#11744f, #3fbf8a);
+  --accent-ink:  light-dark(#ffffff, #0b1c15);   /* text on accent */
+  --accent-soft: light-dark(#dcefe5, #173a2c);
+  --focus:       light-dark(#1b6fd6, #7db4ff);
+  --danger:      light-dark(#c23434, #ff7a72);
+
+  /* eval bar & graph */
+  --eval-white:  light-dark(#ffffff, #e9ebe6);
+  --eval-black:  light-dark(#2a2d30, #0c0d0e);
+  --eval-line:   var(--text-2);
+  --graph-white: light-dark(#ffffff, #d8dcd6);   /* area above 0 */
+  --graph-black: light-dark(#cfd3cc, #2b3033);   /* area below 0 */
+
+  /* ---------- move-quality badges ---------- */
+  --q-best:      #14a06b;   /* Лучший ★ */
+  --q-excellent: #4fae6a;   /* Отличный ✓ */
+  --q-good:      #8a9a8c;   /* Хороший • */
+  --q-inacc:     #e6b422;   /* Неточность ?! */
+  --q-mistake:   #e8781f;   /* Ошибка ? */
+  --q-blunder:   #d83a3a;   /* Зевок ?? */
+  --q-only:      #2f7fd6;   /* Единственный ! */
+  --q-ink:       #ffffff;
+  --q-ink-dark:  #1d1a0c;   /* on --q-inacc (yellow) */
+
+  /* ---------- motion ---------- */
+  --t-slide: 120ms;
+  --ease: cubic-bezier(.2, .7, .3, 1);
+
+  /* ---------- board: default theme «Малахит» ([data-board] works on :root or any wrapper) ---------- */
+  --sq-light:     light-dark(#e4eadf, #c7d1c2);   /* dimmed a touch in dark UI */
+  --sq-dark:      light-dark(#7c9c88, #6a8a76);
+  --sq-coord-on-light: #5f7d6a;
+  --sq-coord-on-dark:  #eef2ea;
+  --sq-last:      rgba(240, 214, 92, .50);   /* last move from/to */
+  --sq-selected:  rgba(20, 120, 90, .45);
+  --sq-dot:       rgba(18, 40, 30, .28);     /* legal move dot */
+  --sq-capture:   rgba(18, 40, 30, .32);     /* capture ring */
+  --sq-check:     rgba(225, 50, 50, .85);    /* radial glow centre */
+  --sq-arrow:     rgba(20, 140, 100, .82);   /* best-move arrow */
+  --sq-arrow-alt: rgba(230, 120, 30, .78);   /* played (bad) move arrow in Разбор */
+  --sq-hint:      rgba(47, 127, 214, .40);   /* hint square tint */
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark']  { color-scheme: dark; }
+
+/* ---------- board alternates ---------- */
+[data-board='graphite'] {           /* «Графит» — neutral greys, calm for long analysis */
+  --sq-light:     #dfe1e3;
+  --sq-dark:      #8d949b;
+  --sq-coord-on-light: #6e757c;
+  --sq-coord-on-dark:  #f1f2f3;
+  --sq-last:      rgba(120, 190, 230, .45);
+  --sq-selected:  rgba(40, 110, 200, .42);
+  --sq-dot:       rgba(20, 24, 28, .28);
+  --sq-capture:   rgba(20, 24, 28, .32);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(30, 110, 210, .80);
+}
+[data-board='birch'] {              /* «Береста» — birch bark: pale + soft brown-grey */
+  --sq-light:     #f0ece4;
+  --sq-dark:      #a8a092;
+  --sq-coord-on-light: #8b8375;
+  --sq-coord-on-dark:  #faf8f3;
+  --sq-last:      rgba(170, 210, 110, .50);
+  --sq-selected:  rgba(60, 140, 90, .45);
+  --sq-dot:       rgba(40, 34, 24, .26);
+  --sq-capture:   rgba(40, 34, 24, .30);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(25, 135, 95, .82);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--fs-md)/var(--lh) var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'tnum' 1;
+}
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+h1 { font-size: var(--fs-xl); }
+h2 { font-size: var(--fs-lg); }
+h3 { font-size: var(--fs-md); }
+.muted { color: var(--text-2); }
+.mono, .san { font-family: var(--font-mono); font-size: 0.94em; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+
+/* buttons */
+button, .btn {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0 var(--s4);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 var(--fs-sm)/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 80ms linear, border-color 80ms linear;
+}
+button:hover, .btn:hover { background: var(--surface-2); }
+button:active, .btn:active { transform: translateY(1px); }
+button:disabled, .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--text)); }
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover { background: var(--surface-2); }
+.btn-icon { padding: 0; width: var(--tap); }
+.btn-danger { color: var(--danger); }
+
+/* segmented control (colour choice, level 1–6, tabs) */
+.seg { display: inline-flex; padding: 3px; gap: 3px; background: var(--surface-2); border-radius: var(--r-md); }
+.seg > button { border-color: transparent; background: transparent; min-height: 38px; }
+.seg > button[aria-pressed='true'], .seg > button[aria-selected='true'] {
+  background: var(--surface); border-color: var(--line); color: var(--text);
+}
+
+/* inputs: 16px to prevent iOS zoom */
+input, textarea, select {
+  font: 400 var(--fs-md)/1.4 var(--font-ui);
+  color: var(--text);
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px var(--s3);
+  min-height: var(--tap);
+}
+textarea { font-family: var(--font-mono); font-size: var(--fs-md); width: 100%; min-height: 120px; resize: vertical; }
+input[type='checkbox'] { min-height: 0; width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* panels */
+.panel {
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s4);
+}
+.panel + .panel { margin-top: var(--s3); }
+.divider { height: var(--hairline); background: var(--line); border: 0; margin: var(--s3) 0; }
+
+/* move-quality badge */
+.q {
+  --q: var(--q-good);
+  display: inline-grid; place-items: center;
+  min-width: 22px; height: 22px; padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--q); color: var(--q-ink);
+  font: 700 13px/1 var(--font-ui);
+  letter-spacing: -0.02em;
+  vertical-align: middle;
+}
+.q-best      { --q: var(--q-best); font-size: 14px; }
+.q-excellent { --q: var(--q-excellent); }
+.q-good      { --q: var(--q-good); font-size: 18px; }
+.q-inacc     { --q: var(--q-inacc); color: var(--q-ink-dark); }
+.q-mistake   { --q: var(--q-mistake); }
+.q-blunder   { --q: var(--q-blunder); }
+.q-only      { --q: var(--q-only); }
+
+/* ================= round 2: drag & drop, clocks, online, menu ================= */
+:root {
+  /* motion (see DESIGN.md «Перетаскивание и движение») */
+  --t-lift: 90ms;            /* pick-up: scale 1 → --lift-scale */
+  --t-settle: 120ms;         /* legal drop: drop point → square centre, scale → 1 */
+  --t-snapback: 180ms;       /* illegal drop: back to the origin square */
+  --t-capture: 140ms;        /* captured piece fade + scale-down */
+  --t-slide-opp: 180ms;      /* engine / online opponent move slide */
+  --t-pulse: 700ms;          /* check pulse on the king square */
+  --ease-out: cubic-bezier(.25, .8, .35, 1);
+  --ease-in: cubic-bezier(.5, 0, .75, .4);
+  --ease-pop: cubic-bezier(.3, 1.45, .5, 1);
+  --lift-scale: 1.12;        /* mouse; touch uses --lift-scale-touch and a lift above the finger */
+  --lift-scale-touch: 1.35;
+  --lift-shadow-color: light-dark(rgba(0,0,0,.28), rgba(0,0,0,.55));
+  --lift-shadow: drop-shadow(0 6px 8px var(--lift-shadow-color));   /* the only shadow in the app */
+  --ghost-opacity: .35;      /* the piece left on the origin square while dragging */
+
+  /* clocks */
+  --clock-bg:        var(--surface-2);
+  --clock-ink:       var(--text-2);
+  --clock-active-bg: var(--text);       /* running clock = inverted, the loudest thing in the panel */
+  --clock-active-ink: var(--bg);
+  --clock-low-bg:    var(--danger);     /* < 20 s on the running clock */
+  --clock-low-ink:   light-dark(#ffffff, #1a0b0a);
+
+  /* connection dot */
+  --online:  light-dark(#14a06b, #3fbf8a);
+  --waiting: light-dark(#d39a12, #e6b422);
+  --offline: light-dark(#8a9196, #6c7479);
+}
+/* the outline on a legal target square under a dragged piece: inset box-shadow 0 0 0 calc(square * .05) */
+:root, [data-board='malachite'] { --sq-hover: rgba(14, 90, 62, .80); }
+[data-board='graphite']          { --sq-hover: rgba(30, 90, 170, .80); }
+[data-board='birch']             { --sq-hover: rgba(40, 110, 70, .80); }
+
+@keyframes khod-check {        /* apply to the king square's glow layer, once */
+  0%   { opacity: 0; transform: scale(.6); }
+  35%  { opacity: 1; transform: scale(1.18); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes khod-capture {      /* captured piece */
+  to { opacity: 0; transform: scale(.85); }
+}
+@keyframes khod-pop {          /* promoted piece appears */
+  from { opacity: .4; transform: scale(.7); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes khod-banner {       /* inline banners (draw offer, rematch, opponent left) */
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes khod-breathe {      /* waiting dot */
+  0%, 100% { opacity: 1; } 50% { opacity: .35; }
+}
+
+/* piece slide — the one animation */
+.piece { transition: transform var(--t-slide) var(--ease); will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}

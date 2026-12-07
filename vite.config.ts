@@ -1,0 +1,74 @@
+import { createHash } from 'node:crypto';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
+
+/**
+ * Two targets:
+ * - default (`npm run build` → dist/): the Claude artifact. No service worker, no manifest, online play via
+ *   the platform `room` capability.
+ * - `--mode web` (`npm run build:web` → dist-web/): the standalone site (GitHub Pages) and the desktop app.
+ *   Adds the web app manifest, icons and a generated service worker; online play over WebRTC (PeerJS).
+ * Relative base: both builds work from any served sub-path.
+ */
+export default defineConfig(({ mode }) => {
+  const web = mode === 'web';
+  return {
+    base: './',
+    build: { target: 'es2022', assetsInlineLimit: 0, outDir: web ? 'dist-web' : 'dist' },
+    plugins: web ? [selfHostedFonts(), webApp()] : [],
+    // build-time constant: the bundler drops the other target's code (P2P / PWA in the artifact build)
+    define: { __KHOD_STANDALONE__: JSON.stringify(web) },
+  };
+});
+
+const WEB_DIR = 'web';
+/** engine files precached with the shell (the 7 MB wasm is cached on first use instead) */
+const ENGINE_SHELL = ['engine/engine-worker.js', 'engine/stockfish-18-lite-single.js'];
+
+function webApp(): Plugin {
+  return {
+    name: 'khod-web-app',
+    transformIndexHtml() {
+      return [
+        { tag: 'link', attrs: { rel: 'manifest', href: './manifest.webmanifest' }, injectTo: 'head' },
+        { tag: 'meta', attrs: { name: 'theme-color', content: '#11744f' }, injectTo: 'head' },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: './icons/apple-touch-icon.png' }, injectTo: 'head' },
+      ];
+    },
+    generateBundle(_opts, bundle) {
+      const statics: string[] = ['manifest.webmanifest'];
+      this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: readFileSync(join(WEB_DIR, 'manifest.webmanifest')) });
+      for (const f of readdirSync(join(WEB_DIR, 'icons'))) {
+        this.emitFile({ type: 'asset', fileName: `icons/${f}`, source: readFileSync(join(WEB_DIR, 'icons', f)) });
+        statics.push(`icons/${f}`);
+      }
+      // all woff2 subsets (~340 KB) are precached so the app looks the same offline; the .woff fallbacks are not
+      const built = Object.keys(bundle).filter((f) => !/\.(map|woff|ttf)$/.test(f));
+      const files = ['./', ...new Set([...built, ...statics, ...ENGINE_SHELL, 'favicon.svg'])].filter((f) => f !== 'index.html');
+      const version = createHash('sha256').update(files.join('\n')).update(readFileSync(join(WEB_DIR, 'sw.js'))).digest('hex').slice(0, 12);
+      const sw = readFileSync(join(WEB_DIR, 'sw.js'), 'utf8').replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(files, null, 1));
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
+    },
+  };
+}
+
+/**
+ * The artifact loads Onest / JetBrains Mono from Google Fonts; the standalone build bundles them
+ * (@fontsource, SIL OFL) so the site and the desktop app make no third-party requests.
+ */
+function selfHostedFonts(): Plugin {
+  return {
+    name: 'khod-self-hosted-fonts',
+    enforce: 'pre',
+    transform(code, id) {
+      if (!id.replace(/\\/g, '/').endsWith('design/tokens.css')) return null;
+      const imports = ['onest/400', 'onest/500', 'onest/600', 'onest/700', 'jetbrains-mono/400', 'jetbrains-mono/600']
+        .map((f) => `@import '@fontsource/${f}.css';`)
+        .join('\n');
+      const out = code.replace(/@import url\('https:\/\/fonts\.googleapis\.com[^)]*\);/, imports);
+      if (out === code) this.warn('Google Fonts @import not found in tokens.css');
+      return { code: out, map: null };
+    },
+  };
+}

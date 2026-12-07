@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="ru" data-board="malachite">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>«Ход» — превью, раунд 2</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/*@@TOKENS@@*/
+
+/* ---------------- shell ---------------- */
+body { min-height: 100vh; }
+header.top { height: 56px; display: flex; align-items: center; gap: var(--s1); padding: 0 var(--s5); border-bottom: var(--hairline) solid var(--line); background: var(--surface); }
+.logo { font-weight: 700; font-size: var(--fs-lg); margin-right: var(--s4); display: flex; align-items: center; gap: var(--s2); color: var(--text); text-decoration: none; }
+.logo i { width: 10px; height: 10px; background: var(--accent); border-radius: 2px; transform: rotate(45deg); display: inline-block; }
+.tabs { display: flex; gap: var(--s1); }
+.tabs a { color: var(--text-2); text-decoration: none; padding: 0 var(--s3); min-height: var(--tap); display: inline-flex; align-items: center; gap: var(--s2); border-radius: var(--r-md); font-weight: 500; }
+.tabs a[aria-current] { color: var(--text); background: var(--surface-2); }
+.tabs a svg { display: none; }
+.sp { flex: 1; }
+.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.btn-icon .ic { width: 20px; height: 20px; }
+
+.screen { display: none; }
+.screen.on { display: block; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s6); }
+.eyebrow { font: 600 12px/1.2 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.big { white-space: nowrap; min-height: 52px; font-size: var(--fs-md); font-weight: 600; padding: 0 var(--s5); }
+.back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); text-decoration: none; min-height: var(--tap); font-weight: 500; margin-left: -6px; padding: 0 6px; border-radius: var(--r-md); }
+.back:hover { background: var(--surface-2); }
+.head { display: flex; align-items: baseline; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s5); }
+.head h1 { font-size: 32px; }
+.head p { margin: 0; color: var(--text-2); }
+
+/* ---------------- main menu ---------------- */
+.hello { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: var(--s5); }
+.hello h1 { font-size: 40px; letter-spacing: -.02em; }
+.hello p { margin: 6px 0 0; color: var(--text-2); font-size: var(--fs-md); }
+.continue { display: grid; grid-template-columns: auto 1fr auto; gap: var(--s5); align-items: center; padding: var(--s4); margin-bottom: var(--s4); border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.continue .mini { --size: 168px; }
+.continue h2 { font-size: 24px; margin: 6px 0 4px; display: flex; align-items: center; gap: var(--s3); }
+.continue h2 .bi { width: 36px; height: 36px; }
+.continue .meta { color: var(--text-2); }
+.continue .meta b { color: var(--text); font-weight: 600; }
+.continue .acts { display: flex; flex-direction: column; gap: var(--s2); align-items: stretch; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s4); }
+.tile { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr; column-gap: var(--s4); row-gap: 4px; padding: var(--s5); min-height: 120px;
+  background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); color: var(--text); text-decoration: none; transition: border-color 80ms linear, background-color 80ms linear; }
+.tile:hover { border-color: var(--accent); }
+.tile .ti { grid-row: span 2; width: 48px; height: 48px; border-radius: 12px; background: var(--surface-2); color: var(--accent); display: grid; place-items: center; }
+.tile .ti .ic { width: 24px; height: 24px; }
+.tile b { font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; align-self: end; }
+.tile span { color: var(--text-2); font-size: var(--fs-sm); }
+.tile .count { position: absolute; top: var(--s4); right: var(--s4); background: var(--accent); color: var(--accent-ink); font: 600 13px/22px var(--font-ui); min-width: 22px; padding: 0 7px; border-radius: 99px; text-align: center; }
+.tile.primary { background: var(--accent-soft); border-color: color-mix(in oklab, var(--accent) 35%, transparent); }
+.tile.primary .ti { background: var(--accent); color: var(--accent-ink); }
+.stack { display: flex; margin-top: var(--s3); grid-column: 2; }
+.stack .bi { width: 36px; height: 36px; margin-right: 2px; }
+.menu-foot { display: flex; align-items: center; gap: var(--s4); margin-top: var(--s5); padding-top: var(--s4); border-top: var(--hairline) solid var(--line); color: var(--text-2); font-size: var(--fs-sm); }
+.menu-foot .sp { flex: 1; }
+.bi { display: inline-block; flex: none; }
+.bi svg { width: 100%; height: 100%; display: block; }
+
+/* ---------------- bot picker ---------------- */
+.pick { display: grid; grid-template-columns: 1fr 360px; gap: var(--s5); align-items: start; }
+.bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); }
+.bot { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: var(--s4) var(--s4) var(--s4);
+  background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); cursor: pointer; transition: border-color 80ms linear; }
+.bot:hover { border-color: color-mix(in oklab, var(--tint) 70%, var(--line)); }
+.bot .bi { width: 88px; height: 88px; margin-bottom: var(--s2); }
+.bot .lv { font: 600 12px/1.2 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.bot b { font-size: var(--fs-lg); font-weight: 600; }
+.bot .elo { font: 600 13px/1 var(--font-mono); color: var(--text-2); background: var(--surface-2); border-radius: 99px; padding: 4px 9px; margin: 4px 0 6px; }
+.bot p { margin: 0; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.4; max-width: 30ch; }
+.bot[aria-checked='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in oklab, var(--accent-soft) 45%, var(--surface)); }
+.bot[aria-checked='true']::after { content: '✓'; position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font: 700 14px/24px var(--font-ui); }
+.setup { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s5); position: sticky; top: var(--s5); }
+.setup .who { display: flex; gap: var(--s3); align-items: center; }
+.setup .who .bi { width: 56px; height: 56px; }
+.setup .who b { font-size: var(--fs-lg); display: block; }
+.setup .who span { color: var(--text-2); font-size: var(--fs-sm); }
+.field { display: flex; flex-direction: column; gap: var(--s2); }
+.field > label, .field > .lbl { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
+.seg { width: 100%; }
+.seg > button { flex: 1 1 auto; padding: 0 var(--s2); white-space: nowrap; }
+.seg .pc { width: 22px; height: 22px; padding: 1px; border-radius: 50%; background: var(--sq-light); }
+.tog { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font-size: var(--fs-sm); }
+.switch { width: 40px; height: 24px; border-radius: 99px; background: var(--accent); position: relative; flex: none; }
+.switch::after { content: ''; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-ink); }
+.switch.off { background: var(--line); } .switch.off::after { right: auto; left: 3px; background: var(--surface); }
+.startbar { display: flex; flex-direction: column; gap: var(--s2); }
+.summary { font-size: var(--fs-sm); color: var(--text-2); text-align: center; margin: 0; }
+.tagline-sel { display: none; }
+
+/* ---------------- online lobby ---------------- */
+.lobby .panel + .panel, .side .panel + .panel { margin-top: 0; }
+.code-row > .btn-primary { flex: 1; max-width: 280px; }
+.lobby { display: grid; grid-template-columns: 1.25fr 1fr; gap: var(--s4); align-items: start; }
+.lobby .panel { padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); }
+.lobby h2 { font-size: 22px; }
+.code { display: flex; gap: var(--s2); }
+.code span { flex: 1; max-width: 64px; height: 76px; display: grid; place-items: center; background: var(--surface-2); border-radius: var(--r-md);
+  font: 600 38px/1 var(--font-mono); color: var(--text); }
+.code-row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.status { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); }
+.status b { font-weight: 600; }
+.status div span { display: block; font-size: var(--fs-sm); color: var(--text-2); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--online); flex: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--online) 25%, transparent); }
+.dot.wait { background: var(--waiting); box-shadow: 0 0 0 3px color-mix(in oklab, var(--waiting) 25%, transparent); animation: khod-breathe 1.6s ease-in-out infinite; }
+.dot.off { background: var(--offline); box-shadow: none; }
+.codein { font: 600 32px/1 var(--font-mono); letter-spacing: .35em; text-transform: uppercase; text-align: center; height: 72px; width: 100%; padding-left: .35em; }
+.codein::placeholder { color: var(--text-3); letter-spacing: .35em; }
+.hint { font-size: var(--fs-sm); color: var(--text-2); margin: 0; }
+.err { font-size: var(--fs-sm); color: var(--danger); margin: 0; }
+.howto { display: grid; gap: var(--s3); counter-reset: s; padding: 0; margin: 0; list-style: none; }
+.howto li { display: flex; gap: var(--s3); font-size: var(--fs-sm); color: var(--text-2); }
+.howto li::before { counter-increment: s; content: counter(s); width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); color: var(--text); font: 600 13px/24px var(--font-ui); text-align: center; flex: none; }
+
+/* ---------------- board ---------------- */
+.board { width: var(--size, var(--board-size)); aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); border-radius: var(--r-sm); overflow: hidden; position: relative; }
+.mini { border-radius: var(--r-md); pointer-events: none; }
+.sq { position: relative; background: var(--sq-light); }
+.sq.d { background: var(--sq-dark); }
+.sq.last::before, .sq.sel::before { content: ''; position: absolute; inset: 0; background: var(--sq-last); }
+.sq.sel::before { background: var(--sq-selected); }
+.sq.mv::after { content: ''; position: absolute; inset: 37%; border-radius: 50%; background: var(--sq-dot); }
+.sq.hover { box-shadow: inset 0 0 0 calc(var(--size, var(--board-size)) / 8 * .05) var(--sq-hover); }
+.sq.hover::after { display: none; }
+.sq img { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.sq img.ghost { opacity: var(--ghost-opacity); }
+.sq .c { position: absolute; font: 600 10px var(--font-mono); z-index: 2; color: var(--sq-coord-on-light); }
+.sq.d .c { color: var(--sq-coord-on-dark); }
+.sq .c.r { top: 3px; left: 4px; } .sq .c.f { bottom: 2px; right: 4px; }
+.mini .c { display: none; }
+.lifted { position: absolute; width: 12.5%; height: 12.5%; z-index: 10; transform: scale(var(--lift-scale)); filter: var(--lift-shadow); pointer-events: none; }
+.cursor { position: absolute; z-index: 11; width: 22px; height: 22px; pointer-events: none; }
+
+/* ---------------- online game ---------------- */
+.game { display: grid; grid-template-columns: auto minmax(320px, 400px); gap: var(--s5); padding: var(--s5); justify-content: center; align-items: start; }
+.game .board { --size: min(100vh - 104px, 100vw - 530px, 796px); }
+.side { display: flex; flex-direction: column; gap: var(--s3); }
+.pl { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); }
+.av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; background: #5f7d9c; flex: none; position: relative; }
+.av.me { background: var(--accent); color: var(--accent-ink); }
+.av .dot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid var(--surface); box-shadow: none; }
+.pl .nm { flex: 1; min-width: 0; }
+.pl .nm b { display: block; font-weight: 600; }
+.pl .nm span { font-size: var(--fs-sm); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.clock { font: 600 28px/1 var(--font-mono); padding: 8px 12px; border-radius: var(--r-md); background: var(--clock-bg); color: var(--clock-ink); min-width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.clock.run { background: var(--clock-active-bg); color: var(--clock-active-ink); }
+.clock.low { background: var(--clock-low-bg); color: var(--clock-low-ink); }
+.banner { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-md);
+  background: var(--accent-soft); border: var(--hairline) solid color-mix(in oklab, var(--accent) 35%, transparent); animation: khod-banner 160ms var(--ease-out); }
+.banner p { margin: 0; flex: 1 1 100%; font-weight: 500; }
+.banner p span { display: block; font-weight: 400; font-size: var(--fs-sm); color: var(--text-2); }
+.banner button { min-height: 40px; }
+.banner.neutral { background: var(--surface-2); border-color: var(--line); }
+.moves { display: grid; grid-template-columns: 36px 1fr 1fr; font-family: var(--font-mono); font-size: var(--fs-sm); border-radius: var(--r-md); overflow: hidden; }
+.moves > * { padding: 6px 8px; display: flex; align-items: center; min-height: 32px; }
+.moves .n { color: var(--text-3); justify-content: flex-end; }
+.moves > :nth-child(6n+1), .moves > :nth-child(6n+2), .moves > :nth-child(6n+3) { background: var(--surface-2); }
+.moves .cur { background: var(--accent-soft) !important; font-weight: 600; }
+.row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.row > button { flex: 1; }
+.code-chip { font: 600 13px/1 var(--font-mono); color: var(--text-2); background: var(--surface-2); padding: 5px 8px; border-radius: 6px; letter-spacing: .08em; }
+.ptop { display: flex; align-items: center; justify-content: space-between; }
+.vol { display: flex; align-items: center; gap: var(--s3); }
+input[type='range'] { accent-color: var(--accent); min-height: 0; padding: 0; border: 0; background: none; width: 100%; }
+
+/* ---------------- phone ---------------- */
+@media (max-width: 699px) {
+  header.top { height: 48px; padding: 0 var(--s2) 0 var(--s4); }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface); border-top: var(--hairline) solid var(--line); height: calc(56px + env(safe-area-inset-bottom)); justify-content: space-around; gap: 0; padding: 0 2px env(safe-area-inset-bottom); }
+  .tabs a { flex-direction: column; justify-content: center; gap: 2px; padding: 0; flex: 1; font-size: 11px; border-radius: 0; min-height: 56px; }
+  .tabs a[aria-current] { background: none; color: var(--accent); }
+  .tabs a svg { display: block; }
+  .hide-phone { display: none !important; }
+  body { padding-bottom: 72px; }
+  .wrap { padding: var(--s4) var(--s3) var(--s5); }
+  .head { margin-bottom: var(--s3); gap: var(--s2); flex-wrap: nowrap; align-items: center; }
+  .back { margin-left: -10px; } .back span { display: none; }
+  .head h1 { font-size: 26px; }
+  .hello h1 { font-size: 26px; } .hello { margin-bottom: var(--s3); }
+  .hello p { font-size: var(--fs-sm); }
+  .continue { grid-template-columns: auto 1fr; gap: var(--s3); padding: var(--s3); margin-bottom: var(--s3); }
+  .continue .mini { --size: 92px; }
+  .continue h2 { font-size: 18px; margin: 2px 0; } .continue h2 .bi { width: 26px; height: 26px; }
+  .continue .meta { font-size: 13px; }
+  .continue .acts { grid-column: 1 / -1; }
+  .tiles { grid-template-columns: 1fr; gap: 0; background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .tile { min-height: 64px; padding: 10px var(--s4); border: 0; border-radius: 0; align-items: center; row-gap: 0; column-gap: var(--s3); }
+  .tile + .tile { border-top: var(--hairline) solid var(--line); }
+  .tile .ti { width: 40px; height: 40px; border-radius: 10px; } .tile .ti .ic { width: 22px; height: 22px; }
+  .tile b { font-size: var(--fs-md); } .tile span { font-size: 13px; }
+  .tile .count { top: 50%; transform: translateY(-50%); }
+  .tile.primary { border-radius: 0; }
+  .stack { display: none; }
+  .menu-foot { margin-top: var(--s3); border: 0; padding: 0; flex-direction: column; align-items: stretch; gap: 4px; text-align: center; }
+  .menu-foot .sp { display: none; }
+  .pick { grid-template-columns: 1fr; gap: var(--s3); }
+  .bots { grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
+  .bot { padding: var(--s3) 4px var(--s2); gap: 0; }
+  .bot .bi { width: 56px; height: 56px; margin-bottom: 6px; }
+  .bot .lv { display: none; }
+  .bot b { font-size: 15px; }
+  .bot .elo { font-size: 11px; padding: 3px 6px; margin: 3px 0 0; }
+  .bot p { display: none; }
+  .bot[aria-checked='true']::after { top: 6px; right: 6px; width: 20px; height: 20px; font-size: 12px; line-height: 20px; }
+  .setup { position: static; padding: var(--s4); gap: var(--s3); }
+  .setup .who .bi { width: 44px; height: 44px; }
+  .tagline-sel { display: block; font-size: var(--fs-sm); color: var(--text-2); }
+  .startbar { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); padding: var(--s2) var(--s3); background: color-mix(in oklab, var(--bg) 92%, transparent); border-top: var(--hairline) solid var(--line); z-index: 15; }
+  .startbar .summary { display: none; }
+  .startbar button { width: 100%; }
+  .pick-pad { height: 72px; }
+  .lobby { grid-template-columns: 1fr; gap: var(--s3); }
+  .lobby .panel { padding: var(--s4); gap: var(--s3); }
+  .code span { height: 60px; font-size: 30px; }
+  .code-row { flex-direction: column; gap: 0; }
+  .code-row > .btn-primary { max-width: none; }
+  .code-row > .btn-ghost { min-height: var(--tap); }
+  .codein { height: 60px; font-size: 26px; }
+  .howto { display: none; }
+  .game { grid-template-columns: 1fr; padding: 0; gap: 0; }
+  .game .board { --size: 100vw; border-radius: 0; }
+  .side { padding: var(--s3); }
+  .pl { padding: 6px var(--s3); border: 0; border-radius: 0; background: transparent; }
+  .pl .av { width: 32px; height: 32px; font-size: 14px; }
+  .clock { font-size: 22px; min-width: 84px; padding: 7px 10px; }
+  .cursor { display: none; }
+  .lifted { transform: translateY(-38%) scale(var(--lift-scale-touch)); }
+  .moves.list { display: flex; overflow-x: auto; gap: 0; white-space: nowrap; }
+  .moves.list > * { background: none !important; min-height: 36px; padding: 6px 6px; }
+  .moves.list .cur { background: var(--accent-soft) !important; border-radius: 6px; }
+  .panel.ml { padding: 4px var(--s2); }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="logo" href="#" aria-label="Главное меню"><i></i>Ход</a>
+  <nav class="tabs" aria-label="Разделы">
+    <a href="#" data-t="menu"><svg class="ic" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M10 20v-5h4v5"/></svg>Меню</a>
+    <a href="#" data-t="play"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" stroke="none" opacity=".35"/></svg>Игра</a>
+    <a href="#" data-t="review"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M7.5 11.5l2 2 3.5-4"/></svg>Разбор</a>
+    <a href="#" data-t="train"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>Тренировка</a>
+    <a href="#" data-t="progress"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15l4.5-4.5 3.5 3L19 7"/><path d="M15 7h4v4"/></svg>Прогресс</a>
+  </nav>
+  <span class="sp"></span>
+  <button class="btn-ghost btn-icon" title="Звук: вкл." aria-label="Звук включён"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg></button>
+  <button class="btn-ghost btn-icon" title="Тема" id="tt"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+  <button class="btn-ghost btn-icon" title="Настройки"><svg class="ic" viewBox="0 0 24 24"><path d="M10.3 3.5h3.4l.5 2.4 1.6.9 2.3-.8 1.7 2.9-1.8 1.6v1.9l1.8 1.6-1.7 2.9-2.3-.8-1.6.9-.5 2.4h-3.4l-.5-2.4-1.6-.9-2.3.8-1.7-2.9 1.8-1.6v-1.9L4.2 8.9l1.7-2.9 2.3.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+</header>
+
+<!-- ================= 1. MAIN MENU ================= -->
+<section class="screen" id="s-menu">
+ <div class="wrap">
+  <div class="hello">
+    <div><h1>Добрый вечер</h1><p>Шахматы, которые учат на ваших ошибках</p></div>
+  </div>
+
+  <section class="panel continue" aria-label="Незаконченная партия">
+    <div class="board mini" data-fen="r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1" data-marks="c8:last,g4:last"></div>
+    <div>
+      <div class="eyebrow">Незаконченная партия</div>
+      <h2><span class="bi" data-bot="3"></span>Против Сыча</h2>
+      <div class="meta"><b>Ваш ход</b> · белыми · 8-й ход · 5+3, у вас 3:41</div>
+    </div>
+    <div class="acts">
+      <button class="btn-primary big">Продолжить партию</button>
+    </div>
+  </section>
+
+  <nav class="tiles" aria-label="Главное меню">
+    <a class="tile primary" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4M9.5 12h.01M14.5 12h.01M9.5 15h5"/></svg></span>
+      <b>Играть с ботом</b><span>6 соперников, от 800 до 2400</span>
+      <div class="stack"><span class="bi" data-bot="1"></span><span class="bi" data-bot="2"></span><span class="bi" data-bot="3"></span><span class="bi" data-bot="4"></span><span class="bi" data-bot="5"></span><span class="bi" data-bot="6"></span></div>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="7" cy="8" r="3"/><circle cx="17" cy="16" r="3"/><path d="M9.5 9.8 14.5 14.2"/><path d="M3.5 19c.5-2.5 2-4 3.5-4M20.5 5c-.5 2.5-2 4-3.5 4"/></svg></span>
+      <b>Игра по сети</b><span>С другом по коду из 6 знаков</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M7.5 11.5l2 2 3.5-4"/></svg></span>
+      <b>Разбор партии</b><span>Ошибки, лучшие ходы, точность</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg></span>
+      <b>Тренировка</b><span>Позиции из ваших партий</span><em class="count">3</em>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15l4.5-4.5 3.5 3L19 7"/><path d="M15 7h4v4"/></svg></span>
+      <b>Прогресс</b><span>Точность 78 · 24 партии</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><path d="M10.3 3.5h3.4l.5 2.4 1.6.9 2.3-.8 1.7 2.9-1.8 1.6v1.9l1.8 1.6-1.7 2.9-2.3-.8-1.6.9-.5 2.4h-3.4l-.5-2.4-1.6-.9-2.3.8-1.7-2.9 1.8-1.6v-1.9L4.2 8.9l1.7-2.9 2.3.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8"/></svg></span>
+      <b>Настройки</b><span>Звук, тема, доска</span>
+    </a>
+  </nav>
+
+  <footer class="menu-foot">
+    <button class="btn"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Установить приложение</button>
+    <span>Своё окно и значок в доке</span>
+    <span class="sp"></span>
+    <span class="hide-phone">Stockfish 18 · исходники</span>
+  </footer>
+ </div>
+</section>
+
+<!-- ================= 2. BOT PICKER ================= -->
+<section class="screen" id="s-bots">
+ <div class="wrap">
+  <div class="head"><a class="back" href="#"><svg class="ic" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg><span>Меню</span></a><h1>Играть с ботом</h1></div>
+  <div class="pick">
+    <section class="bots" role="radiogroup" aria-label="Соперник" id="bots"></section>
+    <aside class="panel setup">
+      <div class="who"><span class="bi" data-bot="3"></span><div><b>Сыч</b><span>Уровень 3 · ≈ 1400</span></div></div>
+      <p class="tagline-sel" style="margin:0">Не торопится, всё пересчитывает и не прощает зевков.</p>
+      <div class="field"><span class="lbl">Цвет</span>
+        <div class="seg" role="radiogroup"><button aria-pressed="true"><img class="pc" data-piece="wK" alt="">Белые</button><button aria-pressed="false">Случайно</button><button aria-pressed="false"><img class="pc" data-piece="bK" alt="">Чёрные</button></div>
+      </div>
+      <div class="field"><span class="lbl">Контроль времени</span>
+        <div class="seg" role="radiogroup"><button aria-pressed="false">Без часов</button><button aria-pressed="false">10+0</button><button aria-pressed="true">5+3</button><button aria-pressed="false">3+2</button></div>
+      </div>
+      <div>
+        <div class="tog">Шкала оценки<span class="switch"></span></div>
+        <div class="tog">Оценка ходов<span class="switch"></span></div>
+      </div>
+      <div class="startbar">
+        <button class="btn-primary big" style="width:100%">Начать</button>
+        <p class="summary">Сыч · белыми · 5 мин + 3 с</p>
+      </div>
+    </aside>
+  </div>
+  <div class="pick-pad"></div>
+ </div>
+</section>
+
+<!-- ================= 3. ONLINE LOBBY ================= -->
+<section class="screen" id="s-online">
+ <div class="wrap">
+  <div class="head"><a class="back" href="#"><svg class="ic" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg><span>Меню</span></a><h1>Игра по сети</h1><p class="hide-phone">Партия по коду с другим человеком в приложении Claude</p></div>
+  <div class="lobby">
+    <section class="panel">
+      <div class="ptop"><div class="eyebrow">Ваша партия</div><span class="muted" style="font-size:14px">Белыми · 5+3</span></div>
+      <h2>Код для соперника</h2>
+      <div class="code" aria-label="Код партии K7Q2XM"><span>K</span><span>7</span><span>Q</span><span>2</span><span>X</span><span>M</span></div>
+      <div class="code-row">
+        <button class="btn-primary big"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Скопировать код</button>
+        <button class="btn-ghost big">Отменить</button>
+      </div>
+      <div class="status" role="status"><span class="dot wait"></span><div><b>Ожидание соперника…</b><span>Партия начнётся, как только он введёт код</span></div></div>
+    </section>
+    <section class="panel">
+      <div class="eyebrow">Есть код?</div>
+      <h2>Войти в партию</h2>
+      <input class="codein" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="······" value="R4D" aria-label="Код партии">
+      <button class="btn-primary big" disabled>Войти</button>
+      <p class="hint">6 букв и цифр, регистр не важен</p>
+      <ol class="howto">
+        <li>Создайте партию и отправьте код другу в любом мессенджере.</li>
+        <li>Друг открывает «Ход» в Claude и вводит код здесь.</li>
+        <li>Если связь прервётся, войдите с тем же кодом — партия продолжится.</li>
+      </ol>
+    </section>
+  </div>
+ </div>
+</section>
+
+<!-- ================= 4. ONLINE GAME (drag + clocks + banner) ================= -->
+<section class="screen" id="s-game">
+ <main class="game">
+  <div>
+    <div class="panel pl phone-only-top" id="opp-phone" style="display:none"></div>
+    <div class="board" id="gboard" data-fen="r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R" data-marks="g8:last,f6:last,b1:sel,c3:hover,a3:mv" data-ghost="b1" data-flip="0"></div>
+  </div>
+  <aside class="side">
+    <div class="panel pl">
+      <span class="av">А<span class="dot"></span></span>
+      <div class="nm"><b>Аня</b><span>в сети · чёрные</span></div>
+      <div class="clock">4:51</div>
+    </div>
+    <div class="banner" role="status">
+      <p>Аня предлагает ничью<span>Ответьте до своего хода</span></p>
+      <button class="btn-primary">Принять</button><button>Отклонить</button>
+    </div>
+    <div class="panel ml">
+      <div class="moves list">
+        <span class="n">1.</span><span>e4</span><span>e5</span>
+        <span class="n">2.</span><span>Кf3</span><span>Кc6</span>
+        <span class="n">3.</span><span>Сc4</span><span class="cur">Кf6</span>
+      </div>
+    </div>
+    <div class="panel pl">
+      <span class="av me">Я<span class="dot"></span></span>
+      <div class="nm"><b>Вы</b><span>белые · ваш ход</span></div>
+      <div class="clock run">3:41</div>
+    </div>
+    <div class="row">
+      <button>Предложить ничью</button><button class="btn-ghost btn-danger">Сдаться</button>
+    </div>
+    <div class="ptop" style="font-size:14px;color:var(--text-2)"><span>Код партии <span class="code-chip">K7Q2XM</span></span><span>2 зрителя</span></div>
+  </aside>
+ </main>
+</section>
+
+<script>
+/*@@DATA@@*/
+const url = c => 'data:image/svg+xml;utf8,' + encodeURIComponent(PIECES[c]);
+const q = new URLSearchParams(location.search);
+const screen = q.get('s') || 'menu';
+if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+document.getElementById('s-' + screen).classList.add('on');
+const tabFor = { menu: 'menu', bots: 'menu', online: 'menu', game: 'play' };
+document.querySelector(`.tabs a[data-t="${tabFor[screen]}"]`).setAttribute('aria-current', 'page');
+
+document.querySelectorAll('[data-bot]').forEach(el => { el.innerHTML = BOTS[+el.dataset.bot - 1].icon; });
+document.querySelectorAll('[data-piece]').forEach(el => { el.src = url(el.dataset.piece); });
+
+const botsEl = document.getElementById('bots');
+for (const b of BOTS) {
+  const d = document.createElement('div');
+  d.className = 'bot'; d.setAttribute('role', 'radio'); d.setAttribute('aria-checked', String(b.level === 3)); d.tabIndex = b.level === 3 ? 0 : -1;
+  d.style.setProperty('--tint', b.tint);
+  d.innerHTML = `<span class="bi">${b.icon}</span><span class="lv">Уровень ${b.level}</span><b>${b.name}</b><span class="elo">≈ ${b.elo}</span><p>${b.tagline}</p>`;
+  botsEl.append(d);
+}
+
+function drawBoard(el) {
+  const marks = Object.fromEntries((el.dataset.marks || '').split(',').filter(Boolean).map(s => s.split(':')));
+  const rows = el.dataset.fen.split('/');
+  rows.forEach((r, ri) => { let fi = 0; for (const ch of r) {
+    if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) sq(el, ri, fi++, null, marks); }
+    else sq(el, ri, fi++, (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(), marks);
+  }});
+}
+function sq(el, r, f, p, marks) {
+  const d = document.createElement('div'); const name = 'abcdefgh'[f] + (8 - r);
+  d.className = 'sq' + ((r + f) % 2 ? ' d' : '') + (marks[name] ? ' ' + marks[name] : '');
+  if (p) { const i = document.createElement('img'); i.src = url(p); i.alt = ''; if (el.dataset.ghost === name) i.className = 'ghost'; d.append(i); }
+  if (f === 0) d.insertAdjacentHTML('beforeend', `<span class="c r">${8 - r}</span>`);
+  if (r === 7) d.insertAdjacentHTML('beforeend', `<span class="c f">${'abcdefgh'[f]}</span>`);
+  el.append(d);
+}
+document.querySelectorAll('.board[data-fen]').forEach(drawBoard);
+
+// drag demo: the knight from b1 is lifted and hovering over c3 (slightly off-centre, as under a real cursor)
+const gb = document.getElementById('gboard');
+gb.insertAdjacentHTML('beforeend',
+  `<img class="lifted" src="${url('wN')}" alt="" style="left:calc(12.5% * 2 - 2.2%);top:calc(12.5% * 5 - 3.4%)">` +
+  `<svg class="cursor" viewBox="0 0 24 24" style="left:calc(12.5% * 2.5 - 2.2% - 6px);top:calc(12.5% * 5.5 - 3.4% - 4px)"><path d="M8 11V6.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V10m0-.5a1.5 1.5 0 0 1 3 0v1m0 0a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14.5a1.6 1.6 0 0 1 2.6-1.8L8 14" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>`);
+
+// phone: opponent strip above the board
+const mq = matchMedia('(max-width: 699px)');
+if (mq.matches && screen === 'game') {
+  const [opp, me] = document.querySelectorAll('.side .pl');
+  document.getElementById('opp-phone').replaceWith(opp);
+  gb.after(me);                                   // phone: opponent above the board, you below it
+}
+document.getElementById('tt').onclick = () => { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; };
+</script>
+</body>
+</html>

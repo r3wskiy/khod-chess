@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ru" data-board="malachite">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>«Ход» — превью дизайна</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* «Ход» — design tokens. Import once: import '../design/tokens.css'
+   Theme: follows the OS by default; force with <html data-theme="light|dark">.
+   Board: <html data-board="malachite|graphite|birch"> (malachite is the default). */
+
+
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- type ---------- */
+  --font-ui: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-num: 40px;           /* big stat numbers (accuracy) */
+  --lh: 1.45;
+
+  /* ---------- space / shape ---------- */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --tap: 44px;              /* minimum touch target */
+  --hairline: 1px;
+  --board-size: min(88vh, 60vw);
+  --panel-w: minmax(320px, 420px);
+
+  /* ---------- surface colours (light, dark) ---------- */
+  --bg:          light-dark(#f3f4f1, #141617);
+  --surface:     light-dark(#ffffff, #1c1f21);
+  --surface-2:   light-dark(#eaece7, #24282a);   /* inset, hover, move-list zebra */
+  --line:        light-dark(#d9dcd5, #33383b);   /* hairlines */
+  --text:        light-dark(#16191b, #e8eae6);
+  --text-2:      light-dark(#5b6266, #9aa2a6);   /* secondary */
+  --text-3:      light-dark(#8a9196, #6c7479);   /* tertiary, move numbers */
+
+  /* accent: malachite green — the one brand colour */
+  --accent:      light-dark(#11744f, #3fbf8a);
+  --accent-ink:  light-dark(#ffffff, #0b1c15);   /* text on accent */
+  --accent-soft: light-dark(#dcefe5, #173a2c);
+  --focus:       light-dark(#1b6fd6, #7db4ff);
+  --danger:      light-dark(#c23434, #ff7a72);
+
+  /* eval bar & graph */
+  --eval-white:  light-dark(#ffffff, #e9ebe6);
+  --eval-black:  light-dark(#2a2d30, #0c0d0e);
+  --eval-line:   var(--text-2);
+  --graph-white: light-dark(#ffffff, #d8dcd6);   /* area above 0 */
+  --graph-black: light-dark(#cfd3cc, #2b3033);   /* area below 0 */
+
+  /* ---------- move-quality badges ---------- */
+  --q-best:      #14a06b;   /* Лучший ★ */
+  --q-excellent: #4fae6a;   /* Отличный ✓ */
+  --q-good:      #8a9a8c;   /* Хороший • */
+  --q-inacc:     #e6b422;   /* Неточность ?! */
+  --q-mistake:   #e8781f;   /* Ошибка ? */
+  --q-blunder:   #d83a3a;   /* Зевок ?? */
+  --q-only:      #2f7fd6;   /* Единственный ! */
+  --q-ink:       #ffffff;
+  --q-ink-dark:  #1d1a0c;   /* on --q-inacc (yellow) */
+
+  /* ---------- motion ---------- */
+  --t-slide: 120ms;
+  --ease: cubic-bezier(.2, .7, .3, 1);
+
+  /* ---------- board: default theme «Малахит» ([data-board] works on :root or any wrapper) ---------- */
+  --sq-light:     light-dark(#e4eadf, #c7d1c2);   /* dimmed a touch in dark UI */
+  --sq-dark:      light-dark(#7c9c88, #6a8a76);
+  --sq-coord-on-light: #5f7d6a;
+  --sq-coord-on-dark:  #eef2ea;
+  --sq-last:      rgba(240, 214, 92, .50);   /* last move from/to */
+  --sq-selected:  rgba(20, 120, 90, .45);
+  --sq-dot:       rgba(18, 40, 30, .28);     /* legal move dot */
+  --sq-capture:   rgba(18, 40, 30, .32);     /* capture ring */
+  --sq-check:     rgba(225, 50, 50, .85);    /* radial glow centre */
+  --sq-arrow:     rgba(20, 140, 100, .82);   /* best-move arrow */
+  --sq-arrow-alt: rgba(230, 120, 30, .78);   /* played (bad) move arrow in Разбор */
+  --sq-hint:      rgba(47, 127, 214, .40);   /* hint square tint */
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark']  { color-scheme: dark; }
+
+/* ---------- board alternates ---------- */
+[data-board='graphite'] {           /* «Графит» — neutral greys, calm for long analysis */
+  --sq-light:     #dfe1e3;
+  --sq-dark:      #8d949b;
+  --sq-coord-on-light: #6e757c;
+  --sq-coord-on-dark:  #f1f2f3;
+  --sq-last:      rgba(120, 190, 230, .45);
+  --sq-selected:  rgba(40, 110, 200, .42);
+  --sq-dot:       rgba(20, 24, 28, .28);
+  --sq-capture:   rgba(20, 24, 28, .32);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(30, 110, 210, .80);
+}
+[data-board='birch'] {              /* «Береста» — birch bark: pale + soft brown-grey */
+  --sq-light:     #f0ece4;
+  --sq-dark:      #a8a092;
+  --sq-coord-on-light: #8b8375;
+  --sq-coord-on-dark:  #faf8f3;
+  --sq-last:      rgba(170, 210, 110, .50);
+  --sq-selected:  rgba(60, 140, 90, .45);
+  --sq-dot:       rgba(40, 34, 24, .26);
+  --sq-capture:   rgba(40, 34, 24, .30);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(25, 135, 95, .82);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--fs-md)/var(--lh) var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'tnum' 1;
+}
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+h1 { font-size: var(--fs-xl); }
+h2 { font-size: var(--fs-lg); }
+h3 { font-size: var(--fs-md); }
+.muted { color: var(--text-2); }
+.mono, .san { font-family: var(--font-mono); font-size: 0.94em; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+
+/* buttons */
+button, .btn {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0 var(--s4);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 var(--fs-sm)/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 80ms linear, border-color 80ms linear;
+}
+button:hover, .btn:hover { background: var(--surface-2); }
+button:active, .btn:active { transform: translateY(1px); }
+button:disabled, .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--text)); }
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover { background: var(--surface-2); }
+.btn-icon { padding: 0; width: var(--tap); }
+.btn-danger { color: var(--danger); }
+
+/* segmented control (colour choice, level 1–6, tabs) */
+.seg { display: inline-flex; padding: 3px; gap: 3px; background: var(--surface-2); border-radius: var(--r-md); }
+.seg > button { border-color: transparent; background: transparent; min-height: 38px; }
+.seg > button[aria-pressed='true'], .seg > button[aria-selected='true'] {
+  background: var(--surface); border-color: var(--line); color: var(--text);
+}
+
+/* inputs: 16px to prevent iOS zoom */
+input, textarea, select {
+  font: 400 var(--fs-md)/1.4 var(--font-ui);
+  color: var(--text);
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px var(--s3);
+  min-height: var(--tap);
+}
+textarea { font-family: var(--font-mono); font-size: var(--fs-md); width: 100%; min-height: 120px; resize: vertical; }
+input[type='checkbox'] { min-height: 0; width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* panels */
+.panel {
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s4);
+}
+.panel + .panel { margin-top: var(--s3); }
+.divider { height: var(--hairline); background: var(--line); border: 0; margin: var(--s3) 0; }
+
+/* move-quality badge */
+.q {
+  --q: var(--q-good);
+  display: inline-grid; place-items: center;
+  min-width: 22px; height: 22px; padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--q); color: var(--q-ink);
+  font: 700 13px/1 var(--font-ui);
+  letter-spacing: -0.02em;
+  vertical-align: middle;
+}
+.q-best      { --q: var(--q-best); font-size: 14px; }
+.q-excellent { --q: var(--q-excellent); }
+.q-good      { --q: var(--q-good); font-size: 18px; }
+.q-inacc     { --q: var(--q-inacc); color: var(--q-ink-dark); }
+.q-mistake   { --q: var(--q-mistake); }
+.q-blunder   { --q: var(--q-blunder); }
+.q-only      { --q: var(--q-only); }
+
+/* piece slide — the one animation */
+.piece { transition: transform var(--t-slide) var(--ease); will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+.app { display: grid; grid-template-columns: auto var(--panel-w); gap: var(--s5); padding: var(--s5); align-items: start; justify-content: center; }
+nav.top { display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s5); border-bottom: var(--hairline) solid var(--line); background: var(--surface); }
+nav.top .logo { font-weight: 700; font-size: var(--fs-lg); margin-right: var(--s4); display:flex; align-items:center; gap:8px }
+nav.top .logo i { width: 10px; height: 10px; background: var(--accent); border-radius: 2px; transform: rotate(45deg); display:inline-block }
+nav.top a { color: var(--text-2); text-decoration: none; padding: 0 var(--s3); min-height: var(--tap); display: inline-flex; align-items: center; border-radius: var(--r-md); font-weight: 500; }
+nav.top a[aria-current] { color: var(--text); background: var(--surface-2); }
+nav.top .sp { flex: 1 }
+.boardwrap { display: grid; grid-template-columns: 14px auto; gap: var(--s2); }
+.evalbar { position: relative; background: var(--eval-black); border-radius: 4px; overflow: hidden; }
+.evalbar .w { position: absolute; left: 0; right: 0; bottom: 0; height: 58%; background: var(--eval-white); transition: height 300ms var(--ease); }
+.evalbar span { position: absolute; bottom: 4px; left: 0; right: 0; text-align: center; font: 600 9px var(--font-mono); color: var(--eval-black); }
+.board { width: var(--size, var(--board-size)); aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); border-radius: var(--r-sm); overflow: hidden; }
+.sq { position: relative; background: var(--sq-light); }
+.sq.d { background: var(--sq-dark); }
+.sq.last::before, .sq.sel::before { content: ''; position: absolute; inset: 0; background: var(--sq-last); }
+.sq.sel::before { background: var(--sq-selected); }
+.sq.dot::after { content: ''; position: absolute; inset: 37%; border-radius: 50%; background: var(--sq-dot); }
+.sq.cap::after { content: ''; position: absolute; inset: 3%; border-radius: 50%; border: 5px solid var(--sq-capture); }
+.sq.chk { background-image: radial-gradient(circle, var(--sq-check) 0%, transparent 70%); }
+.sq img { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.sq .c { position: absolute; font: 600 10px var(--font-mono); z-index: 2; }
+.sq .c.r { top: 3px; left: 4px } .sq .c.f { bottom: 2px; right: 4px }
+.sq .c { color: var(--sq-coord-on-light) } .sq.d .c { color: var(--sq-coord-on-dark) }
+.side { display: flex; flex-direction: column; gap: var(--s3); }
+.players { display: flex; justify-content: space-between; align-items: center; }
+.moves { display: grid; grid-template-columns: 36px 1fr 1fr; font-family: var(--font-mono); font-size: var(--fs-sm); border-radius: var(--r-md); overflow: hidden; }
+.moves > * { padding: 6px 8px; display: flex; align-items: center; gap: 6px; min-height: 32px }
+.moves .n { color: var(--text-3); justify-content: flex-end; }
+.moves > :nth-child(6n+1), .moves > :nth-child(6n+2), .moves > :nth-child(6n+3) { background: var(--surface-2); }
+.moves .cur { background: var(--accent-soft) !important; color: var(--text); font-weight: 600; border-radius: var(--r-sm) }
+.badges { display: flex; flex-wrap: wrap; gap: var(--s3); }
+.badges div { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm) }
+.row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.themes { display: flex; gap: var(--s5); flex-wrap: wrap; padding: 0 var(--s5) var(--s5); justify-content: center; }
+.themes figure { margin: 0 } .themes figcaption { font-size: var(--fs-sm); color: var(--text-2); margin-top: 6px }
+.strip { display: flex; gap: 0; max-width: 100vw; overflow-x: auto; } .strip .sq { width: 40px; height: 40px }
+.graph { width: 100%; height: 72px; display:block; border-radius: var(--r-sm); background: var(--graph-black) }
+.acc { display: flex; gap: var(--s5) } .acc b { font-size: var(--fs-xl); font-weight: 600 }
+@media (max-width: 699px) {
+  .app { grid-template-columns: 1fr; padding: 0; gap: var(--s3) }
+  .boardwrap { grid-template-columns: 1fr; } .evalbar { height: 8px; order: -1 } .evalbar .w{ height:100%; width:58%; right:auto } .evalbar span{display:none}
+  .board { --size: 100vw; border-radius: 0 }
+  .side { padding: 0 var(--s3) var(--s5) }
+  nav.top { position: fixed; bottom: 0; left: 0; right: 0; z-index: 5; border-top: var(--hairline) solid var(--line); border-bottom: 0; justify-content: space-around; padding: 0 }
+  nav.top .logo, nav.top .sp, nav.top .btn-icon { display: none }
+}
+</style>
+</head>
+<body>
+<nav class="top">
+  <span class="logo"><i></i>Ход</span>
+  <a href="#" aria-current="page">Игра</a><a href="#">Разбор</a><a href="#">Тренировка</a><a href="#">Прогресс</a>
+  <span class="sp"></span>
+  <button class="btn-ghost btn-icon" id="tt" title="Тема">◐</button>
+</nav>
+<main class="app">
+  <div class="boardwrap">
+    <div class="evalbar"><div class="w"></div><span>+0.3</span></div>
+    <div class="board" id="board"></div>
+  </div>
+  <aside class="side">
+    <div class="panel players"><div><b>Stockfish · уровень 3</b><div class="muted" style="font-size:14px">≈ 1400</div></div><span class="q q-only">!</span></div>
+    <div class="panel">
+      <div class="moves">
+        <span class="n">1.</span><span>e4 <span class="q q-best">★</span></span><span>e5</span>
+        <span class="n">2.</span><span>Кf3 <span class="q q-excellent">✓</span></span><span>Кc6</span>
+        <span class="n">3.</span><span>Сc4 <span class="q q-good">•</span></span><span>Кd4</span>
+        <span class="n">4.</span><span class="cur">Кxe5 <span class="q q-blunder">??</span></span><span></span>
+      </div>
+      <hr class="divider">
+      <svg class="graph" viewBox="0 0 100 30" preserveAspectRatio="none"><path d="M0 15 L10 14 L20 13 L30 14 L40 12 L50 13 L60 22 L70 24 L80 23 L90 26 L100 27 V0 H0Z" fill="var(--graph-white)"/><line x1="0" x2="100" y1="15" y2="15" stroke="var(--line)" stroke-width=".4"/><path d="M0 15 L10 14 L20 13 L30 14 L40 12 L50 13 L60 22 L70 24 L80 23 L90 26 L100 27" fill="none" stroke="var(--eval-line)" stroke-width=".6" vector-effect="non-scaling-stroke"/><circle cx="60" cy="22" r="1.6" fill="var(--q-blunder)"/><line x1="60" x2="60" y1="0" y2="30" stroke="var(--accent)" stroke-width="1" vector-effect="non-scaling-stroke"/></svg>
+      <hr class="divider">
+      <div class="acc"><div><div class="muted" style="font-size:14px">Белые</div><b>84.2</b></div><div><div class="muted" style="font-size:14px">Чёрные</div><b>71.9</b></div></div>
+    </div>
+    <div class="panel badges">
+      <div><span class="q q-best">★</span>Лучший</div><div><span class="q q-excellent">✓</span>Отличный</div><div><span class="q q-good">•</span>Хороший</div>
+      <div><span class="q q-inacc">?!</span>Неточность</div><div><span class="q q-mistake">?</span>Ошибка</div><div><span class="q q-blunder">??</span>Зевок</div><div><span class="q q-only">!</span>Единственный</div>
+    </div>
+    <div class="row">
+      <button class="btn-primary">Новая партия</button><button>Подсказка · 3</button><button class="btn-icon" title="Отменить ход">↶</button><button class="btn-icon" title="Перевернуть">⇅</button><button class="btn-ghost btn-danger">Сдаться</button>
+    </div>
+    <input placeholder="Вставьте FEN или PGN">
+  </aside>
+</main>
+<section class="themes" id="themes"></section>
+<script>
+const PIECES = {"wK":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M21.2 3h2.6v3h3.2v2.6h-3.2V13h-2.6V8.6H18V6h3.2z\"/><path d=\"M13.5 31 11.6 20.5Q11 15.5 16 15.5h13q5 0 4.4 5L31.5 31z\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M22.5 19.5v7M17 22h11\" fill=\"none\"/></g></svg>","bK":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M21.2 3h2.6v3h3.2v2.6h-3.2V13h-2.6V8.6H18V6h3.2z\"/><path d=\"M13.5 31 11.6 20.5Q11 15.5 16 15.5h13q5 0 4.4 5L31.5 31z\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M22.5 19.5v7M17 22h11\" fill=\"none\"/></g></svg>","wQ":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M9.5 14.5 14.5 24 15.8 11.5 19.8 22 22.5 9 25.2 22 29.2 11.5 30.5 24 35.5 14.5 31.5 30.5h-18z\"/><circle cx=\"9.5\" cy=\"14\" r=\"2.1\"/><circle cx=\"15.8\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"22.5\" cy=\"8\" r=\"2.1\"/><circle cx=\"29.2\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"35.5\" cy=\"14\" r=\"2.1\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bQ":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M9.5 14.5 14.5 24 15.8 11.5 19.8 22 22.5 9 25.2 22 29.2 11.5 30.5 24 35.5 14.5 31.5 30.5h-18z\"/><circle cx=\"9.5\" cy=\"14\" r=\"2.1\"/><circle cx=\"15.8\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"22.5\" cy=\"8\" r=\"2.1\"/><circle cx=\"29.2\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"35.5\" cy=\"14\" r=\"2.1\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","wR":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 17h18v13h-18z\"/><path d=\"M11 7.5h4.8v3.5h3.6V7.5h6.2v3.5h3.6V7.5H34v8.2q0 1.8-1.8 1.8H12.8q-1.8 0-1.8-1.8z\"/><rect x=\"12\" y=\"29.5\" width=\"21\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bR":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 17h18v13h-18z\"/><path d=\"M11 7.5h4.8v3.5h3.6V7.5h6.2v3.5h3.6V7.5H34v8.2q0 1.8-1.8 1.8H12.8q-1.8 0-1.8-1.8z\"/><rect x=\"12\" y=\"29.5\" width=\"21\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","wB":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"6.6\" r=\"2.5\"/><path d=\"M22.5 9.3C29.5 14 31.5 21 29 27.5H16C13.5 21 15.5 14 22.5 9.3z\"/><path d=\"M17.5 30.5h10l1.5 4.5H16z\"/><rect x=\"14.5\" y=\"27\" width=\"16\" height=\"3\" rx=\"1.2\"/><rect x=\"11\" y=\"35\" width=\"23\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M25.6 14.2 20.4 20.4\" fill=\"none\"/></g></svg>","bB":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"6.6\" r=\"2.5\"/><path d=\"M22.5 9.3C29.5 14 31.5 21 29 27.5H16C13.5 21 15.5 14 22.5 9.3z\"/><path d=\"M17.5 30.5h10l1.5 4.5H16z\"/><rect x=\"14.5\" y=\"27\" width=\"16\" height=\"3\" rx=\"1.2\"/><rect x=\"11\" y=\"35\" width=\"23\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M25.6 14.2 20.4 20.4\" fill=\"none\"/></g></svg>","wN":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 35C13.5 29.5 16 27 19.5 23.5L14.5 25.5Q11.2 26.8 10 24.8L8.8 22.8Q8 21.2 9.4 19.6L17 11.5 17.2 7.6 20.5 10 23 6 24.6 9.8C31 11.6 34 18 33.2 26.5L32.5 35z\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><circle cx=\"18.4\" cy=\"14.6\" r=\"1.25\" stroke=\"none\" fill=\"currentColor\"/><path d=\"M26.5 12.5Q31 17.5 30.2 26\" fill=\"none\"/></g></svg>","bN":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 35C13.5 29.5 16 27 19.5 23.5L14.5 25.5Q11.2 26.8 10 24.8L8.8 22.8Q8 21.2 9.4 19.6L17 11.5 17.2 7.6 20.5 10 23 6 24.6 9.8C31 11.6 34 18 33.2 26.5L32.5 35z\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><circle cx=\"18.4\" cy=\"14.6\" r=\"1.25\" stroke=\"none\" fill=\"currentColor\"/><path d=\"M26.5 12.5Q31 17.5 30.2 26\" fill=\"none\"/></g></svg>","wP":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"13.2\" r=\"5.3\"/><path d=\"M19.3 21.5h6.4C26.5 26 28.5 30 29.2 35H15.8c.7-5 2.7-9 3.5-13.5z\"/><rect x=\"16.8\" y=\"19.2\" width=\"11.399999999999999\" height=\"3\" rx=\"1.2\"/><rect x=\"12\" y=\"35\" width=\"21\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bP":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"13.2\" r=\"5.3\"/><path d=\"M19.3 21.5h6.4C26.5 26 28.5 30 29.2 35H15.8c.7-5 2.7-9 3.5-13.5z\"/><rect x=\"16.8\" y=\"19.2\" width=\"11.399999999999999\" height=\"3\" rx=\"1.2\"/><rect x=\"12\" y=\"35\" width=\"21\" height=\"4.5\" rx=\"1.6\"/></g></svg>"};
+const url = c => 'data:image/svg+xml;utf8,' + encodeURIComponent(PIECES[c]);
+const fen = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR';
+function board(el, marks) {
+  const rows = fen.split('/');
+  rows.forEach((r, ri) => { let fi = 0; for (const ch of r) {
+    if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) sq(el, ri, fi++, null, marks); }
+    else sq(el, ri, fi++, (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(), marks);
+  }});
+}
+function sq(el, r, f, p, marks) {
+  const d = document.createElement('div'); const name = 'abcdefgh'[f] + (8 - r);
+  d.className = 'sq' + ((r + f) % 2 ? ' d' : '') + (marks[name] ? ' ' + marks[name] : '');
+  if (p) { const i = document.createElement('img'); i.src = url(p); i.alt = p; d.append(i); }
+  if (f === 0) d.insertAdjacentHTML('beforeend', `<span class="c r">${8 - r}</span>`);
+  if (r === 7) d.insertAdjacentHTML('beforeend', `<span class="c f">${'abcdefgh'[f]}</span>`);
+  el.append(d);
+}
+board(document.getElementById('board'), { e2: 'last', e4: 'last', g1: 'sel', f3: 'dot', h3: 'dot', d7: 'cap', e8: 'chk' });
+// board arrow (best move) overlay
+document.getElementById('board').style.position = 'relative';
+document.getElementById('board').insertAdjacentHTML('beforeend', `<svg viewBox="0 0 8 8" style="position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:3"><defs><marker id="ah" viewBox="0 0 4 4" refX="2" refY="2" markerWidth="2.4" markerHeight="2.4" orient="auto"><path d="M0 0 4 2 0 4z" fill="var(--sq-arrow)"/></marker></defs><line x1="1.5" y1="7.5" x2="2.5" y2="5.75" stroke="var(--sq-arrow)" stroke-width=".18" stroke-linecap="round" marker-end="url(#ah)"/></svg>`);
+const th = document.getElementById('themes');
+[['malachite','Малахит (по умолчанию)'],['graphite','Графит'],['birch','Береста']].forEach(([id, name]) => {
+  const fig = document.createElement('figure'); fig.setAttribute('data-board', id);
+  const s = document.createElement('div'); s.className = 'strip';
+  ['wK','wQ','wR','wB','wN','wP','bK','bQ','bR','bB','bN','bP'].forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'sq' + (i % 2 ? ' d' : '');
+    if (i === 2) d.className += ' last'; if (i === 9) d.className += ' sel'; if (i === 11) d.className += ' chk';
+    d.innerHTML = `<img src="${url(p)}" alt="${p}">`; s.append(d); });
+  fig.append(s); fig.insertAdjacentHTML('beforeend', `<figcaption>${name} · 40px</figcaption>`); th.append(fig);
+});
+document.getElementById('tt').onclick = () => { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; };
+</script>
+</body>
+</html>

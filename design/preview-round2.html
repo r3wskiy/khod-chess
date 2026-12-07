@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="ru" data-board="malachite">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>«Ход» — превью, раунд 2</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/* «Ход» — design tokens. Import once: import '../design/tokens.css'
+   Theme: follows the OS by default; force with <html data-theme="light|dark">.
+   Board: <html data-board="malachite|graphite|birch"> (malachite is the default). */
+
+
+
+:root {
+  color-scheme: light dark;
+
+  /* ---------- type ---------- */
+  --font-ui: 'Onest', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Consolas, monospace;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+  --fs-num: 40px;           /* big stat numbers (accuracy) */
+  --lh: 1.45;
+
+  /* ---------- space / shape ---------- */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --r-pill: 999px;
+  --tap: 44px;              /* minimum touch target */
+  --hairline: 1px;
+  --board-size: min(88vh, 60vw);
+  --panel-w: minmax(320px, 420px);
+
+  /* ---------- surface colours (light, dark) ---------- */
+  --bg:          light-dark(#f3f4f1, #141617);
+  --surface:     light-dark(#ffffff, #1c1f21);
+  --surface-2:   light-dark(#eaece7, #24282a);   /* inset, hover, move-list zebra */
+  --line:        light-dark(#d9dcd5, #33383b);   /* hairlines */
+  --text:        light-dark(#16191b, #e8eae6);
+  --text-2:      light-dark(#5b6266, #9aa2a6);   /* secondary */
+  --text-3:      light-dark(#8a9196, #6c7479);   /* tertiary, move numbers */
+
+  /* accent: malachite green — the one brand colour */
+  --accent:      light-dark(#11744f, #3fbf8a);
+  --accent-ink:  light-dark(#ffffff, #0b1c15);   /* text on accent */
+  --accent-soft: light-dark(#dcefe5, #173a2c);
+  --focus:       light-dark(#1b6fd6, #7db4ff);
+  --danger:      light-dark(#c23434, #ff7a72);
+
+  /* eval bar & graph */
+  --eval-white:  light-dark(#ffffff, #e9ebe6);
+  --eval-black:  light-dark(#2a2d30, #0c0d0e);
+  --eval-line:   var(--text-2);
+  --graph-white: light-dark(#ffffff, #d8dcd6);   /* area above 0 */
+  --graph-black: light-dark(#cfd3cc, #2b3033);   /* area below 0 */
+
+  /* ---------- move-quality badges ---------- */
+  --q-best:      #14a06b;   /* Лучший ★ */
+  --q-excellent: #4fae6a;   /* Отличный ✓ */
+  --q-good:      #8a9a8c;   /* Хороший • */
+  --q-inacc:     #e6b422;   /* Неточность ?! */
+  --q-mistake:   #e8781f;   /* Ошибка ? */
+  --q-blunder:   #d83a3a;   /* Зевок ?? */
+  --q-only:      #2f7fd6;   /* Единственный ! */
+  --q-ink:       #ffffff;
+  --q-ink-dark:  #1d1a0c;   /* on --q-inacc (yellow) */
+
+  /* ---------- motion ---------- */
+  --t-slide: 120ms;
+  --ease: cubic-bezier(.2, .7, .3, 1);
+
+  /* ---------- board: default theme «Малахит» ([data-board] works on :root or any wrapper) ---------- */
+  --sq-light:     light-dark(#e4eadf, #c7d1c2);   /* dimmed a touch in dark UI */
+  --sq-dark:      light-dark(#7c9c88, #6a8a76);
+  --sq-coord-on-light: #5f7d6a;
+  --sq-coord-on-dark:  #eef2ea;
+  --sq-last:      rgba(240, 214, 92, .50);   /* last move from/to */
+  --sq-selected:  rgba(20, 120, 90, .45);
+  --sq-dot:       rgba(18, 40, 30, .28);     /* legal move dot */
+  --sq-capture:   rgba(18, 40, 30, .32);     /* capture ring */
+  --sq-check:     rgba(225, 50, 50, .85);    /* radial glow centre */
+  --sq-arrow:     rgba(20, 140, 100, .82);   /* best-move arrow */
+  --sq-arrow-alt: rgba(230, 120, 30, .78);   /* played (bad) move arrow in Разбор */
+  --sq-hint:      rgba(47, 127, 214, .40);   /* hint square tint */
+}
+
+:root[data-theme='light'] { color-scheme: light; }
+:root[data-theme='dark']  { color-scheme: dark; }
+
+/* ---------- board alternates ---------- */
+[data-board='graphite'] {           /* «Графит» — neutral greys, calm for long analysis */
+  --sq-light:     #dfe1e3;
+  --sq-dark:      #8d949b;
+  --sq-coord-on-light: #6e757c;
+  --sq-coord-on-dark:  #f1f2f3;
+  --sq-last:      rgba(120, 190, 230, .45);
+  --sq-selected:  rgba(40, 110, 200, .42);
+  --sq-dot:       rgba(20, 24, 28, .28);
+  --sq-capture:   rgba(20, 24, 28, .32);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(30, 110, 210, .80);
+}
+[data-board='birch'] {              /* «Береста» — birch bark: pale + soft brown-grey */
+  --sq-light:     #f0ece4;
+  --sq-dark:      #a8a092;
+  --sq-coord-on-light: #8b8375;
+  --sq-coord-on-dark:  #faf8f3;
+  --sq-last:      rgba(170, 210, 110, .50);
+  --sq-selected:  rgba(60, 140, 90, .45);
+  --sq-dot:       rgba(40, 34, 24, .26);
+  --sq-capture:   rgba(40, 34, 24, .30);
+  --sq-check:     rgba(225, 50, 50, .85);
+  --sq-arrow:     rgba(25, 135, 95, .82);
+}
+
+/* ---------- base ---------- */
+*, *::before, *::after { box-sizing: border-box; }
+
+html, body { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--fs-md)/var(--lh) var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: 'tnum' 1;
+}
+h1, h2, h3 { margin: 0; font-weight: 600; letter-spacing: -0.01em; line-height: 1.2; }
+h1 { font-size: var(--fs-xl); }
+h2 { font-size: var(--fs-lg); }
+h3 { font-size: var(--fs-md); }
+.muted { color: var(--text-2); }
+.mono, .san { font-family: var(--font-mono); font-size: 0.94em; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+
+/* buttons */
+button, .btn {
+  min-height: var(--tap);
+  min-width: var(--tap);
+  padding: 0 var(--s4);
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s2);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  font: 500 var(--fs-sm)/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 80ms linear, border-color 80ms linear;
+}
+button:hover, .btn:hover { background: var(--surface-2); }
+button:active, .btn:active { transform: translateY(1px); }
+button:disabled, .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+.btn-primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { background: color-mix(in oklab, var(--accent) 88%, var(--text)); }
+.btn-ghost { background: transparent; border-color: transparent; }
+.btn-ghost:hover { background: var(--surface-2); }
+.btn-icon { padding: 0; width: var(--tap); }
+.btn-danger { color: var(--danger); }
+
+/* segmented control (colour choice, level 1–6, tabs) */
+.seg { display: inline-flex; padding: 3px; gap: 3px; background: var(--surface-2); border-radius: var(--r-md); }
+.seg > button { border-color: transparent; background: transparent; min-height: 38px; }
+.seg > button[aria-pressed='true'], .seg > button[aria-selected='true'] {
+  background: var(--surface); border-color: var(--line); color: var(--text);
+}
+
+/* inputs: 16px to prevent iOS zoom */
+input, textarea, select {
+  font: 400 var(--fs-md)/1.4 var(--font-ui);
+  color: var(--text);
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-md);
+  padding: 10px var(--s3);
+  min-height: var(--tap);
+}
+textarea { font-family: var(--font-mono); font-size: var(--fs-md); width: 100%; min-height: 120px; resize: vertical; }
+input[type='checkbox'] { min-height: 0; width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* panels */
+.panel {
+  background: var(--surface);
+  border: var(--hairline) solid var(--line);
+  border-radius: var(--r-lg);
+  padding: var(--s4);
+}
+.panel + .panel { margin-top: var(--s3); }
+.divider { height: var(--hairline); background: var(--line); border: 0; margin: var(--s3) 0; }
+
+/* move-quality badge */
+.q {
+  --q: var(--q-good);
+  display: inline-grid; place-items: center;
+  min-width: 22px; height: 22px; padding: 0 5px;
+  border-radius: var(--r-pill);
+  background: var(--q); color: var(--q-ink);
+  font: 700 13px/1 var(--font-ui);
+  letter-spacing: -0.02em;
+  vertical-align: middle;
+}
+.q-best      { --q: var(--q-best); font-size: 14px; }
+.q-excellent { --q: var(--q-excellent); }
+.q-good      { --q: var(--q-good); font-size: 18px; }
+.q-inacc     { --q: var(--q-inacc); color: var(--q-ink-dark); }
+.q-mistake   { --q: var(--q-mistake); }
+.q-blunder   { --q: var(--q-blunder); }
+.q-only      { --q: var(--q-only); }
+
+/* ================= round 2: drag & drop, clocks, online, menu ================= */
+:root {
+  /* motion (see DESIGN.md «Перетаскивание и движение») */
+  --t-lift: 90ms;            /* pick-up: scale 1 → --lift-scale */
+  --t-settle: 120ms;         /* legal drop: drop point → square centre, scale → 1 */
+  --t-snapback: 180ms;       /* illegal drop: back to the origin square */
+  --t-capture: 140ms;        /* captured piece fade + scale-down */
+  --t-slide-opp: 180ms;      /* engine / online opponent move slide */
+  --t-pulse: 700ms;          /* check pulse on the king square */
+  --ease-out: cubic-bezier(.25, .8, .35, 1);
+  --ease-in: cubic-bezier(.5, 0, .75, .4);
+  --ease-pop: cubic-bezier(.3, 1.45, .5, 1);
+  --lift-scale: 1.12;        /* mouse; touch uses --lift-scale-touch and a lift above the finger */
+  --lift-scale-touch: 1.35;
+  --lift-shadow-color: light-dark(rgba(0,0,0,.28), rgba(0,0,0,.55));
+  --lift-shadow: drop-shadow(0 6px 8px var(--lift-shadow-color));   /* the only shadow in the app */
+  --ghost-opacity: .35;      /* the piece left on the origin square while dragging */
+
+  /* clocks */
+  --clock-bg:        var(--surface-2);
+  --clock-ink:       var(--text-2);
+  --clock-active-bg: var(--text);       /* running clock = inverted, the loudest thing in the panel */
+  --clock-active-ink: var(--bg);
+  --clock-low-bg:    var(--danger);     /* < 20 s on the running clock */
+  --clock-low-ink:   light-dark(#ffffff, #1a0b0a);
+
+  /* connection dot */
+  --online:  light-dark(#14a06b, #3fbf8a);
+  --waiting: light-dark(#d39a12, #e6b422);
+  --offline: light-dark(#8a9196, #6c7479);
+}
+/* the outline on a legal target square under a dragged piece: inset box-shadow 0 0 0 calc(square * .05) */
+:root, [data-board='malachite'] { --sq-hover: rgba(14, 90, 62, .80); }
+[data-board='graphite']          { --sq-hover: rgba(30, 90, 170, .80); }
+[data-board='birch']             { --sq-hover: rgba(40, 110, 70, .80); }
+
+@keyframes khod-check {        /* apply to the king square's glow layer, once */
+  0%   { opacity: 0; transform: scale(.6); }
+  35%  { opacity: 1; transform: scale(1.18); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes khod-capture {      /* captured piece */
+  to { opacity: 0; transform: scale(.85); }
+}
+@keyframes khod-pop {          /* promoted piece appears */
+  from { opacity: .4; transform: scale(.7); }
+  to   { opacity: 1; transform: scale(1); }
+}
+@keyframes khod-banner {       /* inline banners (draw offer, rematch, opponent left) */
+  from { opacity: 0; transform: translateY(-6px); }
+  to   { opacity: 1; transform: none; }
+}
+@keyframes khod-breathe {      /* waiting dot */
+  0%, 100% { opacity: 1; } 50% { opacity: .35; }
+}
+
+/* piece slide — the one animation */
+.piece { transition: transform var(--t-slide) var(--ease); will-change: transform; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}
+
+
+/* ---------------- shell ---------------- */
+body { min-height: 100vh; }
+header.top { height: 56px; display: flex; align-items: center; gap: var(--s1); padding: 0 var(--s5); border-bottom: var(--hairline) solid var(--line); background: var(--surface); }
+.logo { font-weight: 700; font-size: var(--fs-lg); margin-right: var(--s4); display: flex; align-items: center; gap: var(--s2); color: var(--text); text-decoration: none; }
+.logo i { width: 10px; height: 10px; background: var(--accent); border-radius: 2px; transform: rotate(45deg); display: inline-block; }
+.tabs { display: flex; gap: var(--s1); }
+.tabs a { color: var(--text-2); text-decoration: none; padding: 0 var(--s3); min-height: var(--tap); display: inline-flex; align-items: center; gap: var(--s2); border-radius: var(--r-md); font-weight: 500; }
+.tabs a[aria-current] { color: var(--text); background: var(--surface-2); }
+.tabs a svg { display: none; }
+.sp { flex: 1; }
+.ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.btn-icon .ic { width: 20px; height: 20px; }
+
+.screen { display: none; }
+.screen.on { display: block; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: var(--s5) var(--s5) var(--s6); }
+.eyebrow { font: 600 12px/1.2 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.big { white-space: nowrap; min-height: 52px; font-size: var(--fs-md); font-weight: 600; padding: 0 var(--s5); }
+.back { display: inline-flex; align-items: center; gap: 6px; color: var(--text-2); text-decoration: none; min-height: var(--tap); font-weight: 500; margin-left: -6px; padding: 0 6px; border-radius: var(--r-md); }
+.back:hover { background: var(--surface-2); }
+.head { display: flex; align-items: baseline; gap: var(--s4); flex-wrap: wrap; margin-bottom: var(--s5); }
+.head h1 { font-size: 32px; }
+.head p { margin: 0; color: var(--text-2); }
+
+/* ---------------- main menu ---------------- */
+.hello { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: var(--s5); }
+.hello h1 { font-size: 40px; letter-spacing: -.02em; }
+.hello p { margin: 6px 0 0; color: var(--text-2); font-size: var(--fs-md); }
+.continue { display: grid; grid-template-columns: auto 1fr auto; gap: var(--s5); align-items: center; padding: var(--s4); margin-bottom: var(--s4); border-color: color-mix(in oklab, var(--accent) 45%, var(--line)); }
+.continue .mini { --size: 168px; }
+.continue h2 { font-size: 24px; margin: 6px 0 4px; display: flex; align-items: center; gap: var(--s3); }
+.continue h2 .bi { width: 36px; height: 36px; }
+.continue .meta { color: var(--text-2); }
+.continue .meta b { color: var(--text); font-weight: 600; }
+.continue .acts { display: flex; flex-direction: column; gap: var(--s2); align-items: stretch; }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s4); }
+.tile { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto 1fr; column-gap: var(--s4); row-gap: 4px; padding: var(--s5); min-height: 120px;
+  background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); color: var(--text); text-decoration: none; transition: border-color 80ms linear, background-color 80ms linear; }
+.tile:hover { border-color: var(--accent); }
+.tile .ti { grid-row: span 2; width: 48px; height: 48px; border-radius: 12px; background: var(--surface-2); color: var(--accent); display: grid; place-items: center; }
+.tile .ti .ic { width: 24px; height: 24px; }
+.tile b { font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; align-self: end; }
+.tile span { color: var(--text-2); font-size: var(--fs-sm); }
+.tile .count { position: absolute; top: var(--s4); right: var(--s4); background: var(--accent); color: var(--accent-ink); font: 600 13px/22px var(--font-ui); min-width: 22px; padding: 0 7px; border-radius: 99px; text-align: center; }
+.tile.primary { background: var(--accent-soft); border-color: color-mix(in oklab, var(--accent) 35%, transparent); }
+.tile.primary .ti { background: var(--accent); color: var(--accent-ink); }
+.stack { display: flex; margin-top: var(--s3); grid-column: 2; }
+.stack .bi { width: 36px; height: 36px; margin-right: 2px; }
+.menu-foot { display: flex; align-items: center; gap: var(--s4); margin-top: var(--s5); padding-top: var(--s4); border-top: var(--hairline) solid var(--line); color: var(--text-2); font-size: var(--fs-sm); }
+.menu-foot .sp { flex: 1; }
+.bi { display: inline-block; flex: none; }
+.bi svg { width: 100%; height: 100%; display: block; }
+
+/* ---------------- bot picker ---------------- */
+.pick { display: grid; grid-template-columns: 1fr 360px; gap: var(--s5); align-items: start; }
+.bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s3); }
+.bot { position: relative; display: flex; flex-direction: column; align-items: center; text-align: center; gap: 2px; padding: var(--s4) var(--s4) var(--s4);
+  background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); cursor: pointer; transition: border-color 80ms linear; }
+.bot:hover { border-color: color-mix(in oklab, var(--tint) 70%, var(--line)); }
+.bot .bi { width: 88px; height: 88px; margin-bottom: var(--s2); }
+.bot .lv { font: 600 12px/1.2 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--text-3); }
+.bot b { font-size: var(--fs-lg); font-weight: 600; }
+.bot .elo { font: 600 13px/1 var(--font-mono); color: var(--text-2); background: var(--surface-2); border-radius: 99px; padding: 4px 9px; margin: 4px 0 6px; }
+.bot p { margin: 0; font-size: var(--fs-sm); color: var(--text-2); line-height: 1.4; max-width: 30ch; }
+.bot[aria-checked='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: color-mix(in oklab, var(--accent-soft) 45%, var(--surface)); }
+.bot[aria-checked='true']::after { content: '✓'; position: absolute; top: 10px; right: 10px; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font: 700 14px/24px var(--font-ui); }
+.setup { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s5); position: sticky; top: var(--s5); }
+.setup .who { display: flex; gap: var(--s3); align-items: center; }
+.setup .who .bi { width: 56px; height: 56px; }
+.setup .who b { font-size: var(--fs-lg); display: block; }
+.setup .who span { color: var(--text-2); font-size: var(--fs-sm); }
+.field { display: flex; flex-direction: column; gap: var(--s2); }
+.field > label, .field > .lbl { font-size: var(--fs-sm); font-weight: 500; color: var(--text-2); }
+.seg { width: 100%; }
+.seg > button { flex: 1 1 auto; padding: 0 var(--s2); white-space: nowrap; }
+.seg .pc { width: 22px; height: 22px; padding: 1px; border-radius: 50%; background: var(--sq-light); }
+.tog { display: flex; align-items: center; justify-content: space-between; min-height: 40px; font-size: var(--fs-sm); }
+.switch { width: 40px; height: 24px; border-radius: 99px; background: var(--accent); position: relative; flex: none; }
+.switch::after { content: ''; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent-ink); }
+.switch.off { background: var(--line); } .switch.off::after { right: auto; left: 3px; background: var(--surface); }
+.startbar { display: flex; flex-direction: column; gap: var(--s2); }
+.summary { font-size: var(--fs-sm); color: var(--text-2); text-align: center; margin: 0; }
+.tagline-sel { display: none; }
+
+/* ---------------- online lobby ---------------- */
+.lobby .panel + .panel, .side .panel + .panel { margin-top: 0; }
+.code-row > .btn-primary { flex: 1; max-width: 280px; }
+.lobby { display: grid; grid-template-columns: 1.25fr 1fr; gap: var(--s4); align-items: start; }
+.lobby .panel { padding: var(--s5); display: flex; flex-direction: column; gap: var(--s4); }
+.lobby h2 { font-size: 22px; }
+.code { display: flex; gap: var(--s2); }
+.code span { flex: 1; max-width: 64px; height: 76px; display: grid; place-items: center; background: var(--surface-2); border-radius: var(--r-md);
+  font: 600 38px/1 var(--font-mono); color: var(--text); }
+.code-row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.status { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); border-radius: var(--r-md); background: var(--surface-2); }
+.status b { font-weight: 600; }
+.status div span { display: block; font-size: var(--fs-sm); color: var(--text-2); }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--online); flex: none; box-shadow: 0 0 0 3px color-mix(in oklab, var(--online) 25%, transparent); }
+.dot.wait { background: var(--waiting); box-shadow: 0 0 0 3px color-mix(in oklab, var(--waiting) 25%, transparent); animation: khod-breathe 1.6s ease-in-out infinite; }
+.dot.off { background: var(--offline); box-shadow: none; }
+.codein { font: 600 32px/1 var(--font-mono); letter-spacing: .35em; text-transform: uppercase; text-align: center; height: 72px; width: 100%; padding-left: .35em; }
+.codein::placeholder { color: var(--text-3); letter-spacing: .35em; }
+.hint { font-size: var(--fs-sm); color: var(--text-2); margin: 0; }
+.err { font-size: var(--fs-sm); color: var(--danger); margin: 0; }
+.howto { display: grid; gap: var(--s3); counter-reset: s; padding: 0; margin: 0; list-style: none; }
+.howto li { display: flex; gap: var(--s3); font-size: var(--fs-sm); color: var(--text-2); }
+.howto li::before { counter-increment: s; content: counter(s); width: 24px; height: 24px; border-radius: 50%; background: var(--surface-2); color: var(--text); font: 600 13px/24px var(--font-ui); text-align: center; flex: none; }
+
+/* ---------------- board ---------------- */
+.board { width: var(--size, var(--board-size)); aspect-ratio: 1; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); border-radius: var(--r-sm); overflow: hidden; position: relative; }
+.mini { border-radius: var(--r-md); pointer-events: none; }
+.sq { position: relative; background: var(--sq-light); }
+.sq.d { background: var(--sq-dark); }
+.sq.last::before, .sq.sel::before { content: ''; position: absolute; inset: 0; background: var(--sq-last); }
+.sq.sel::before { background: var(--sq-selected); }
+.sq.mv::after { content: ''; position: absolute; inset: 37%; border-radius: 50%; background: var(--sq-dot); }
+.sq.hover { box-shadow: inset 0 0 0 calc(var(--size, var(--board-size)) / 8 * .05) var(--sq-hover); }
+.sq.hover::after { display: none; }
+.sq img { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.sq img.ghost { opacity: var(--ghost-opacity); }
+.sq .c { position: absolute; font: 600 10px var(--font-mono); z-index: 2; color: var(--sq-coord-on-light); }
+.sq.d .c { color: var(--sq-coord-on-dark); }
+.sq .c.r { top: 3px; left: 4px; } .sq .c.f { bottom: 2px; right: 4px; }
+.mini .c { display: none; }
+.lifted { position: absolute; width: 12.5%; height: 12.5%; z-index: 10; transform: scale(var(--lift-scale)); filter: var(--lift-shadow); pointer-events: none; }
+.cursor { position: absolute; z-index: 11; width: 22px; height: 22px; pointer-events: none; }
+
+/* ---------------- online game ---------------- */
+.game { display: grid; grid-template-columns: auto minmax(320px, 400px); gap: var(--s5); padding: var(--s5); justify-content: center; align-items: start; }
+.game .board { --size: min(100vh - 104px, 100vw - 530px, 796px); }
+.side { display: flex; flex-direction: column; gap: var(--s3); }
+.pl { display: flex; align-items: center; gap: var(--s3); padding: var(--s3) var(--s4); }
+.av { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 600; color: #fff; background: #5f7d9c; flex: none; position: relative; }
+.av.me { background: var(--accent); color: var(--accent-ink); }
+.av .dot { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border: 2px solid var(--surface); box-shadow: none; }
+.pl .nm { flex: 1; min-width: 0; }
+.pl .nm b { display: block; font-weight: 600; }
+.pl .nm span { font-size: var(--fs-sm); color: var(--text-2); display: flex; align-items: center; gap: 6px; }
+.clock { font: 600 28px/1 var(--font-mono); padding: 8px 12px; border-radius: var(--r-md); background: var(--clock-bg); color: var(--clock-ink); min-width: 104px; text-align: right; font-variant-numeric: tabular-nums; }
+.clock.run { background: var(--clock-active-bg); color: var(--clock-active-ink); }
+.clock.low { background: var(--clock-low-bg); color: var(--clock-low-ink); }
+.banner { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding: var(--s3) var(--s3) var(--s3) var(--s4); border-radius: var(--r-md);
+  background: var(--accent-soft); border: var(--hairline) solid color-mix(in oklab, var(--accent) 35%, transparent); animation: khod-banner 160ms var(--ease-out); }
+.banner p { margin: 0; flex: 1 1 100%; font-weight: 500; }
+.banner p span { display: block; font-weight: 400; font-size: var(--fs-sm); color: var(--text-2); }
+.banner button { min-height: 40px; }
+.banner.neutral { background: var(--surface-2); border-color: var(--line); }
+.moves { display: grid; grid-template-columns: 36px 1fr 1fr; font-family: var(--font-mono); font-size: var(--fs-sm); border-radius: var(--r-md); overflow: hidden; }
+.moves > * { padding: 6px 8px; display: flex; align-items: center; min-height: 32px; }
+.moves .n { color: var(--text-3); justify-content: flex-end; }
+.moves > :nth-child(6n+1), .moves > :nth-child(6n+2), .moves > :nth-child(6n+3) { background: var(--surface-2); }
+.moves .cur { background: var(--accent-soft) !important; font-weight: 600; }
+.row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.row > button { flex: 1; }
+.code-chip { font: 600 13px/1 var(--font-mono); color: var(--text-2); background: var(--surface-2); padding: 5px 8px; border-radius: 6px; letter-spacing: .08em; }
+.ptop { display: flex; align-items: center; justify-content: space-between; }
+.vol { display: flex; align-items: center; gap: var(--s3); }
+input[type='range'] { accent-color: var(--accent); min-height: 0; padding: 0; border: 0; background: none; width: 100%; }
+
+/* ---------------- phone ---------------- */
+@media (max-width: 699px) {
+  header.top { height: 48px; padding: 0 var(--s2) 0 var(--s4); }
+  .tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface); border-top: var(--hairline) solid var(--line); height: calc(56px + env(safe-area-inset-bottom)); justify-content: space-around; gap: 0; padding: 0 2px env(safe-area-inset-bottom); }
+  .tabs a { flex-direction: column; justify-content: center; gap: 2px; padding: 0; flex: 1; font-size: 11px; border-radius: 0; min-height: 56px; }
+  .tabs a[aria-current] { background: none; color: var(--accent); }
+  .tabs a svg { display: block; }
+  .hide-phone { display: none !important; }
+  body { padding-bottom: 72px; }
+  .wrap { padding: var(--s4) var(--s3) var(--s5); }
+  .head { margin-bottom: var(--s3); gap: var(--s2); flex-wrap: nowrap; align-items: center; }
+  .back { margin-left: -10px; } .back span { display: none; }
+  .head h1 { font-size: 26px; }
+  .hello h1 { font-size: 26px; } .hello { margin-bottom: var(--s3); }
+  .hello p { font-size: var(--fs-sm); }
+  .continue { grid-template-columns: auto 1fr; gap: var(--s3); padding: var(--s3); margin-bottom: var(--s3); }
+  .continue .mini { --size: 92px; }
+  .continue h2 { font-size: 18px; margin: 2px 0; } .continue h2 .bi { width: 26px; height: 26px; }
+  .continue .meta { font-size: 13px; }
+  .continue .acts { grid-column: 1 / -1; }
+  .tiles { grid-template-columns: 1fr; gap: 0; background: var(--surface); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .tile { min-height: 64px; padding: 10px var(--s4); border: 0; border-radius: 0; align-items: center; row-gap: 0; column-gap: var(--s3); }
+  .tile + .tile { border-top: var(--hairline) solid var(--line); }
+  .tile .ti { width: 40px; height: 40px; border-radius: 10px; } .tile .ti .ic { width: 22px; height: 22px; }
+  .tile b { font-size: var(--fs-md); } .tile span { font-size: 13px; }
+  .tile .count { top: 50%; transform: translateY(-50%); }
+  .tile.primary { border-radius: 0; }
+  .stack { display: none; }
+  .menu-foot { margin-top: var(--s3); border: 0; padding: 0; flex-direction: column; align-items: stretch; gap: 4px; text-align: center; }
+  .menu-foot .sp { display: none; }
+  .pick { grid-template-columns: 1fr; gap: var(--s3); }
+  .bots { grid-template-columns: repeat(3, 1fr); gap: var(--s2); }
+  .bot { padding: var(--s3) 4px var(--s2); gap: 0; }
+  .bot .bi { width: 56px; height: 56px; margin-bottom: 6px; }
+  .bot .lv { display: none; }
+  .bot b { font-size: 15px; }
+  .bot .elo { font-size: 11px; padding: 3px 6px; margin: 3px 0 0; }
+  .bot p { display: none; }
+  .bot[aria-checked='true']::after { top: 6px; right: 6px; width: 20px; height: 20px; font-size: 12px; line-height: 20px; }
+  .setup { position: static; padding: var(--s4); gap: var(--s3); }
+  .setup .who .bi { width: 44px; height: 44px; }
+  .tagline-sel { display: block; font-size: var(--fs-sm); color: var(--text-2); }
+  .startbar { position: fixed; left: 0; right: 0; bottom: calc(56px + env(safe-area-inset-bottom)); padding: var(--s2) var(--s3); background: color-mix(in oklab, var(--bg) 92%, transparent); border-top: var(--hairline) solid var(--line); z-index: 15; }
+  .startbar .summary { display: none; }
+  .startbar button { width: 100%; }
+  .pick-pad { height: 72px; }
+  .lobby { grid-template-columns: 1fr; gap: var(--s3); }
+  .lobby .panel { padding: var(--s4); gap: var(--s3); }
+  .code span { height: 60px; font-size: 30px; }
+  .code-row { flex-direction: column; gap: 0; }
+  .code-row > .btn-primary { max-width: none; }
+  .code-row > .btn-ghost { min-height: var(--tap); }
+  .codein { height: 60px; font-size: 26px; }
+  .howto { display: none; }
+  .game { grid-template-columns: 1fr; padding: 0; gap: 0; }
+  .game .board { --size: 100vw; border-radius: 0; }
+  .side { padding: var(--s3); }
+  .pl { padding: 6px var(--s3); border: 0; border-radius: 0; background: transparent; }
+  .pl .av { width: 32px; height: 32px; font-size: 14px; }
+  .clock { font-size: 22px; min-width: 84px; padding: 7px 10px; }
+  .cursor { display: none; }
+  .lifted { transform: translateY(-38%) scale(var(--lift-scale-touch)); }
+  .moves.list { display: flex; overflow-x: auto; gap: 0; white-space: nowrap; }
+  .moves.list > * { background: none !important; min-height: 36px; padding: 6px 6px; }
+  .moves.list .cur { background: var(--accent-soft) !important; border-radius: 6px; }
+  .panel.ml { padding: 4px var(--s2); }
+}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <a class="logo" href="#" aria-label="Главное меню"><i></i>Ход</a>
+  <nav class="tabs" aria-label="Разделы">
+    <a href="#" data-t="menu"><svg class="ic" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V20H4z"/><path d="M10 20v-5h4v5"/></svg>Меню</a>
+    <a href="#" data-t="play"><svg class="ic" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/><path d="M4 4h8v8H4zM12 12h8v8h-8z" fill="currentColor" stroke="none" opacity=".35"/></svg>Игра</a>
+    <a href="#" data-t="review"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M7.5 11.5l2 2 3.5-4"/></svg>Разбор</a>
+    <a href="#" data-t="train"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg>Тренировка</a>
+    <a href="#" data-t="progress"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15l4.5-4.5 3.5 3L19 7"/><path d="M15 7h4v4"/></svg>Прогресс</a>
+  </nav>
+  <span class="sp"></span>
+  <button class="btn-ghost btn-icon" title="Звук: вкл." aria-label="Звук включён"><svg class="ic" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11"/></svg></button>
+  <button class="btn-ghost btn-icon" title="Тема" id="tt"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button>
+  <button class="btn-ghost btn-icon" title="Настройки"><svg class="ic" viewBox="0 0 24 24"><path d="M10.3 3.5h3.4l.5 2.4 1.6.9 2.3-.8 1.7 2.9-1.8 1.6v1.9l1.8 1.6-1.7 2.9-2.3-.8-1.6.9-.5 2.4h-3.4l-.5-2.4-1.6-.9-2.3.8-1.7-2.9 1.8-1.6v-1.9L4.2 8.9l1.7-2.9 2.3.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+</header>
+
+<!-- ================= 1. MAIN MENU ================= -->
+<section class="screen" id="s-menu">
+ <div class="wrap">
+  <div class="hello">
+    <div><h1>Добрый вечер</h1><p>Шахматы, которые учат на ваших ошибках</p></div>
+  </div>
+
+  <section class="panel continue" aria-label="Незаконченная партия">
+    <div class="board mini" data-fen="r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2NP1N2/PPP2PPP/R1BQ1RK1" data-marks="c8:last,g4:last"></div>
+    <div>
+      <div class="eyebrow">Незаконченная партия</div>
+      <h2><span class="bi" data-bot="3"></span>Против Сыча</h2>
+      <div class="meta"><b>Ваш ход</b> · белыми · 8-й ход · 5+3, у вас 3:41</div>
+    </div>
+    <div class="acts">
+      <button class="btn-primary big">Продолжить партию</button>
+    </div>
+  </section>
+
+  <nav class="tiles" aria-label="Главное меню">
+    <a class="tile primary" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4M9.5 12h.01M14.5 12h.01M9.5 15h5"/></svg></span>
+      <b>Играть с ботом</b><span>6 соперников, от 800 до 2400</span>
+      <div class="stack"><span class="bi" data-bot="1"></span><span class="bi" data-bot="2"></span><span class="bi" data-bot="3"></span><span class="bi" data-bot="4"></span><span class="bi" data-bot="5"></span><span class="bi" data-bot="6"></span></div>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="7" cy="8" r="3"/><circle cx="17" cy="16" r="3"/><path d="M9.5 9.8 14.5 14.2"/><path d="M3.5 19c.5-2.5 2-4 3.5-4M20.5 5c-.5 2.5-2 4-3.5 4"/></svg></span>
+      <b>Игра по сети</b><span>С другом по коду из 6 знаков</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5M7.5 11.5l2 2 3.5-4"/></svg></span>
+      <b>Разбор партии</b><span>Ошибки, лучшие ходы, точность</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r=".8" fill="currentColor"/></svg></span>
+      <b>Тренировка</b><span>Позиции из ваших партий</span><em class="count">3</em>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19h16"/><path d="M5 15l4.5-4.5 3.5 3L19 7"/><path d="M15 7h4v4"/></svg></span>
+      <b>Прогресс</b><span>Точность 78 · 24 партии</span>
+    </a>
+    <a class="tile" href="#">
+      <span class="ti"><svg class="ic" viewBox="0 0 24 24"><path d="M10.3 3.5h3.4l.5 2.4 1.6.9 2.3-.8 1.7 2.9-1.8 1.6v1.9l1.8 1.6-1.7 2.9-2.3-.8-1.6.9-.5 2.4h-3.4l-.5-2.4-1.6-.9-2.3.8-1.7-2.9 1.8-1.6v-1.9L4.2 8.9l1.7-2.9 2.3.8 1.6-.9z"/><circle cx="12" cy="12" r="2.8"/></svg></span>
+      <b>Настройки</b><span>Звук, тема, доска</span>
+    </a>
+  </nav>
+
+  <footer class="menu-foot">
+    <button class="btn"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19h14"/></svg>Установить приложение</button>
+    <span>Своё окно и значок в доке</span>
+    <span class="sp"></span>
+    <span class="hide-phone">Stockfish 18 · исходники</span>
+  </footer>
+ </div>
+</section>
+
+<!-- ================= 2. BOT PICKER ================= -->
+<section class="screen" id="s-bots">
+ <div class="wrap">
+  <div class="head"><a class="back" href="#"><svg class="ic" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg><span>Меню</span></a><h1>Играть с ботом</h1></div>
+  <div class="pick">
+    <section class="bots" role="radiogroup" aria-label="Соперник" id="bots"></section>
+    <aside class="panel setup">
+      <div class="who"><span class="bi" data-bot="3"></span><div><b>Сыч</b><span>Уровень 3 · ≈ 1400</span></div></div>
+      <p class="tagline-sel" style="margin:0">Не торопится, всё пересчитывает и не прощает зевков.</p>
+      <div class="field"><span class="lbl">Цвет</span>
+        <div class="seg" role="radiogroup"><button aria-pressed="true"><img class="pc" data-piece="wK" alt="">Белые</button><button aria-pressed="false">Случайно</button><button aria-pressed="false"><img class="pc" data-piece="bK" alt="">Чёрные</button></div>
+      </div>
+      <div class="field"><span class="lbl">Контроль времени</span>
+        <div class="seg" role="radiogroup"><button aria-pressed="false">Без часов</button><button aria-pressed="false">10+0</button><button aria-pressed="true">5+3</button><button aria-pressed="false">3+2</button></div>
+      </div>
+      <div>
+        <div class="tog">Шкала оценки<span class="switch"></span></div>
+        <div class="tog">Оценка ходов<span class="switch"></span></div>
+      </div>
+      <div class="startbar">
+        <button class="btn-primary big" style="width:100%">Начать</button>
+        <p class="summary">Сыч · белыми · 5 мин + 3 с</p>
+      </div>
+    </aside>
+  </div>
+  <div class="pick-pad"></div>
+ </div>
+</section>
+
+<!-- ================= 3. ONLINE LOBBY ================= -->
+<section class="screen" id="s-online">
+ <div class="wrap">
+  <div class="head"><a class="back" href="#"><svg class="ic" viewBox="0 0 24 24"><path d="M14.5 6 8.5 12l6 6"/></svg><span>Меню</span></a><h1>Игра по сети</h1><p class="hide-phone">Партия по коду с другим человеком в приложении Claude</p></div>
+  <div class="lobby">
+    <section class="panel">
+      <div class="ptop"><div class="eyebrow">Ваша партия</div><span class="muted" style="font-size:14px">Белыми · 5+3</span></div>
+      <h2>Код для соперника</h2>
+      <div class="code" aria-label="Код партии K7Q2XM"><span>K</span><span>7</span><span>Q</span><span>2</span><span>X</span><span>M</span></div>
+      <div class="code-row">
+        <button class="btn-primary big"><svg class="ic" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>Скопировать код</button>
+        <button class="btn-ghost big">Отменить</button>
+      </div>
+      <div class="status" role="status"><span class="dot wait"></span><div><b>Ожидание соперника…</b><span>Партия начнётся, как только он введёт код</span></div></div>
+    </section>
+    <section class="panel">
+      <div class="eyebrow">Есть код?</div>
+      <h2>Войти в партию</h2>
+      <input class="codein" maxlength="6" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="······" value="R4D" aria-label="Код партии">
+      <button class="btn-primary big" disabled>Войти</button>
+      <p class="hint">6 букв и цифр, регистр не важен</p>
+      <ol class="howto">
+        <li>Создайте партию и отправьте код другу в любом мессенджере.</li>
+        <li>Друг открывает «Ход» в Claude и вводит код здесь.</li>
+        <li>Если связь прервётся, войдите с тем же кодом — партия продолжится.</li>
+      </ol>
+    </section>
+  </div>
+ </div>
+</section>
+
+<!-- ================= 4. ONLINE GAME (drag + clocks + banner) ================= -->
+<section class="screen" id="s-game">
+ <main class="game">
+  <div>
+    <div class="panel pl phone-only-top" id="opp-phone" style="display:none"></div>
+    <div class="board" id="gboard" data-fen="r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R" data-marks="g8:last,f6:last,b1:sel,c3:hover,a3:mv" data-ghost="b1" data-flip="0"></div>
+  </div>
+  <aside class="side">
+    <div class="panel pl">
+      <span class="av">А<span class="dot"></span></span>
+      <div class="nm"><b>Аня</b><span>в сети · чёрные</span></div>
+      <div class="clock">4:51</div>
+    </div>
+    <div class="banner" role="status">
+      <p>Аня предлагает ничью<span>Ответьте до своего хода</span></p>
+      <button class="btn-primary">Принять</button><button>Отклонить</button>
+    </div>
+    <div class="panel ml">
+      <div class="moves list">
+        <span class="n">1.</span><span>e4</span><span>e5</span>
+        <span class="n">2.</span><span>Кf3</span><span>Кc6</span>
+        <span class="n">3.</span><span>Сc4</span><span class="cur">Кf6</span>
+      </div>
+    </div>
+    <div class="panel pl">
+      <span class="av me">Я<span class="dot"></span></span>
+      <div class="nm"><b>Вы</b><span>белые · ваш ход</span></div>
+      <div class="clock run">3:41</div>
+    </div>
+    <div class="row">
+      <button>Предложить ничью</button><button class="btn-ghost btn-danger">Сдаться</button>
+    </div>
+    <div class="ptop" style="font-size:14px;color:var(--text-2)"><span>Код партии <span class="code-chip">K7Q2XM</span></span><span>2 зрителя</span></div>
+  </aside>
+ </main>
+</section>
+
+<script>
+const PIECES = {"wK":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M21.2 3h2.6v3h3.2v2.6h-3.2V13h-2.6V8.6H18V6h3.2z\"/><path d=\"M13.5 31 11.6 20.5Q11 15.5 16 15.5h13q5 0 4.4 5L31.5 31z\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M22.5 19.5v7M17 22h11\" fill=\"none\"/></g></svg>","bK":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M21.2 3h2.6v3h3.2v2.6h-3.2V13h-2.6V8.6H18V6h3.2z\"/><path d=\"M13.5 31 11.6 20.5Q11 15.5 16 15.5h13q5 0 4.4 5L31.5 31z\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M22.5 19.5v7M17 22h11\" fill=\"none\"/></g></svg>","wQ":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M9.5 14.5 14.5 24 15.8 11.5 19.8 22 22.5 9 25.2 22 29.2 11.5 30.5 24 35.5 14.5 31.5 30.5h-18z\"/><circle cx=\"9.5\" cy=\"14\" r=\"2.1\"/><circle cx=\"15.8\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"22.5\" cy=\"8\" r=\"2.1\"/><circle cx=\"29.2\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"35.5\" cy=\"14\" r=\"2.1\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bQ":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M9.5 14.5 14.5 24 15.8 11.5 19.8 22 22.5 9 25.2 22 29.2 11.5 30.5 24 35.5 14.5 31.5 30.5h-18z\"/><circle cx=\"9.5\" cy=\"14\" r=\"2.1\"/><circle cx=\"15.8\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"22.5\" cy=\"8\" r=\"2.1\"/><circle cx=\"29.2\" cy=\"10.8\" r=\"2.1\"/><circle cx=\"35.5\" cy=\"14\" r=\"2.1\"/><rect x=\"12.5\" y=\"29.5\" width=\"20\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","wR":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 17h18v13h-18z\"/><path d=\"M11 7.5h4.8v3.5h3.6V7.5h6.2v3.5h3.6V7.5H34v8.2q0 1.8-1.8 1.8H12.8q-1.8 0-1.8-1.8z\"/><rect x=\"12\" y=\"29.5\" width=\"21\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bR":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 17h18v13h-18z\"/><path d=\"M11 7.5h4.8v3.5h3.6V7.5h6.2v3.5h3.6V7.5H34v8.2q0 1.8-1.8 1.8H12.8q-1.8 0-1.8-1.8z\"/><rect x=\"12\" y=\"29.5\" width=\"21\" height=\"3\" rx=\"1.2\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g></svg>","wB":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"6.6\" r=\"2.5\"/><path d=\"M22.5 9.3C29.5 14 31.5 21 29 27.5H16C13.5 21 15.5 14 22.5 9.3z\"/><path d=\"M17.5 30.5h10l1.5 4.5H16z\"/><rect x=\"14.5\" y=\"27\" width=\"16\" height=\"3\" rx=\"1.2\"/><rect x=\"11\" y=\"35\" width=\"23\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M25.6 14.2 20.4 20.4\" fill=\"none\"/></g></svg>","bB":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"6.6\" r=\"2.5\"/><path d=\"M22.5 9.3C29.5 14 31.5 21 29 27.5H16C13.5 21 15.5 14 22.5 9.3z\"/><path d=\"M17.5 30.5h10l1.5 4.5H16z\"/><rect x=\"14.5\" y=\"27\" width=\"16\" height=\"3\" rx=\"1.2\"/><rect x=\"11\" y=\"35\" width=\"23\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><path d=\"M25.6 14.2 20.4 20.4\" fill=\"none\"/></g></svg>","wN":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 35C13.5 29.5 16 27 19.5 23.5L14.5 25.5Q11.2 26.8 10 24.8L8.8 22.8Q8 21.2 9.4 19.6L17 11.5 17.2 7.6 20.5 10 23 6 24.6 9.8C31 11.6 34 18 33.2 26.5L32.5 35z\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#1d1f21\" color=\"#1d1f21\" stroke-width=\"1.5\" stroke-linecap=\"round\"><circle cx=\"18.4\" cy=\"14.6\" r=\"1.25\" stroke=\"none\" fill=\"currentColor\"/><path d=\"M26.5 12.5Q31 17.5 30.2 26\" fill=\"none\"/></g></svg>","bN":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"M13.5 35C13.5 29.5 16 27 19.5 23.5L14.5 25.5Q11.2 26.8 10 24.8L8.8 22.8Q8 21.2 9.4 19.6L17 11.5 17.2 7.6 20.5 10 23 6 24.6 9.8C31 11.6 34 18 33.2 26.5L32.5 35z\"/><rect x=\"10\" y=\"35\" width=\"25\" height=\"4.5\" rx=\"1.6\"/></g><g stroke=\"#e9ebe6\" color=\"#e9ebe6\" stroke-width=\"1.5\" stroke-linecap=\"round\"><circle cx=\"18.4\" cy=\"14.6\" r=\"1.25\" stroke=\"none\" fill=\"currentColor\"/><path d=\"M26.5 12.5Q31 17.5 30.2 26\" fill=\"none\"/></g></svg>","wP":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#f7f7f4\" stroke=\"#1d1f21\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"13.2\" r=\"5.3\"/><path d=\"M19.3 21.5h6.4C26.5 26 28.5 30 29.2 35H15.8c.7-5 2.7-9 3.5-13.5z\"/><rect x=\"16.8\" y=\"19.2\" width=\"11.399999999999999\" height=\"3\" rx=\"1.2\"/><rect x=\"12\" y=\"35\" width=\"21\" height=\"4.5\" rx=\"1.6\"/></g></svg>","bP":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 45 45\"><g fill=\"#2a2d30\" stroke=\"#111314\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><circle cx=\"22.5\" cy=\"13.2\" r=\"5.3\"/><path d=\"M19.3 21.5h6.4C26.5 26 28.5 30 29.2 35H15.8c.7-5 2.7-9 3.5-13.5z\"/><rect x=\"16.8\" y=\"19.2\" width=\"11.399999999999999\" height=\"3\" rx=\"1.2\"/><rect x=\"12\" y=\"35\" width=\"21\" height=\"4.5\" rx=\"1.6\"/></g></svg>"};
+const BOTS = [{"level":1,"elo":800,"name":"Кнопка","tagline":"Только учится, ходит наугад и радуется каждой фигуре.","tint":"#3fae74","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><circle cx=\"48\" cy=\"48\" r=\"46\" fill=\"#d3efdd\"/><g fill=\"#fbfbf8\" stroke=\"#1d1f21\" stroke-width=\"3\" stroke-linejoin=\"round\"><path d=\"M38 64h20c1.5 6 4.5 10 7 15H31c2.5-5 5.5-9 7-15z\"/><rect x=\"33\" y=\"58\" width=\"30\" height=\"7\" rx=\"3\"/><rect x=\"27\" y=\"77\" width=\"42\" height=\"9\" rx=\"3.5\"/><circle cx=\"48\" cy=\"36\" r=\"20\"/></g><path d=\"M46 16.5q1-6 7-6.5\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"3\" stroke-linecap=\"round\"/><ellipse cx=\"36.5\" cy=\"43\" rx=\"4\" ry=\"2.6\" fill=\"#f2a0a6\"/><ellipse cx=\"59.5\" cy=\"43\" rx=\"4\" ry=\"2.6\" fill=\"#f2a0a6\"/><circle cx=\"41\" cy=\"35\" r=\"4.2\" fill=\"#1d1f21\"/><circle cx=\"55\" cy=\"35\" r=\"4.2\" fill=\"#1d1f21\"/><circle cx=\"42.4\" cy=\"33.4\" r=\"1.5\" fill=\"#fff\"/><circle cx=\"56.4\" cy=\"33.4\" r=\"1.5\" fill=\"#fff\"/><path d=\"M43 44q5 5 10 0\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"2.8\" stroke-linecap=\"round\"/></svg>"},{"level":2,"elo":1100,"name":"Рыжик","tagline":"Обожает прыгать конём и часто забывает про защиту.","tint":"#e08a3c","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><circle cx=\"48\" cy=\"48\" r=\"46\" fill=\"#dbe9f7\"/><g fill=\"#ec9a52\" stroke=\"#1d1f21\" stroke-width=\"3\" stroke-linejoin=\"round\"><path d=\"M30 78C30 66 35 61 42 54L33 58Q26 60.5 23.5 56.5L21 52.5Q19.5 49 22.5 46L37.5 29.5 38 21.5 44.5 26.5 49.5 18.5 53 26C66 29.5 72 42 70.5 60L69.5 78z\"/><rect x=\"24\" y=\"76\" width=\"48\" height=\"10\" rx=\"3.5\"/></g><path d=\"M54 27C63 31 68 41 67.5 58\" fill=\"none\" stroke=\"#b55f22\" stroke-width=\"5\" stroke-linecap=\"round\"/><path d=\"M49.5 18.5Q44 26 47.5 31\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"2.6\" stroke-linecap=\"round\"/><circle cx=\"40\" cy=\"36\" r=\"5.4\" fill=\"#fff\" stroke=\"#1d1f21\" stroke-width=\"2.4\"/><circle cx=\"39\" cy=\"36.6\" r=\"2.9\" fill=\"#1d1f21\"/><circle cx=\"40\" cy=\"35.3\" r=\"1.1\" fill=\"#fff\"/><circle cx=\"25.5\" cy=\"50\" r=\"1.5\" fill=\"#1d1f21\"/><ellipse cx=\"44\" cy=\"45\" rx=\"3.6\" ry=\"2.4\" fill=\"#f6c2a0\"/><path d=\"M27 56.5q5 2 9-1.5\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"2.4\" stroke-linecap=\"round\"/></svg>"},{"level":3,"elo":1400,"name":"Сыч","tagline":"Не торопится, всё пересчитывает и не прощает зевков.","tint":"#5f7d9c","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><rect x=\"3\" y=\"3\" width=\"90\" height=\"90\" rx=\"26\" fill=\"#cbd6e2\"/><g fill=\"#eef0f2\" stroke=\"#1d1f21\" stroke-width=\"3\" stroke-linejoin=\"round\"><circle cx=\"48\" cy=\"11.5\" r=\"4.5\"/><path d=\"M48 16C66 26 71 46 63 64H33C25 46 30 26 48 16z\"/><path d=\"M36 70h24l4 8H32z\"/><rect x=\"30\" y=\"63\" width=\"36\" height=\"7\" rx=\"2.5\"/><rect x=\"25\" y=\"77\" width=\"46\" height=\"9\" rx=\"3.5\"/></g><path d=\"M52 22 46 29\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"2.6\" stroke-linecap=\"round\"/><path d=\"M34.5 35.5 45 37M51 37l10.5-1.5\" fill=\"none\" stroke=\"#1d1f21\" stroke-width=\"2.8\" stroke-linecap=\"round\"/><g fill=\"#fff\" stroke=\"#1d1f21\" stroke-width=\"2.6\"><circle cx=\"40.5\" cy=\"45\" r=\"6.2\"/><circle cx=\"55.5\" cy=\"45\" r=\"6.2\"/></g><path d=\"M46.7 45h2.6\" stroke=\"#1d1f21\" stroke-width=\"2.6\"/><circle cx=\"42\" cy=\"46\" r=\"2.3\" fill=\"#1d1f21\"/><circle cx=\"57\" cy=\"46\" r=\"2.3\" fill=\"#1d1f21\"/><path d=\"M44 57h8\" stroke=\"#1d1f21\" stroke-width=\"2.8\" stroke-linecap=\"round\"/></svg>"},{"level":4,"elo":1700,"name":"Гранит","tagline":"Строит крепость и терпеливо ждёт вашей ошибки.","tint":"#6b7782","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><rect x=\"3\" y=\"3\" width=\"90\" height=\"90\" rx=\"18\" fill=\"#4d5862\" stroke=\"#6b7782\" stroke-width=\"2\"/><g fill=\"#a3abb2\" stroke=\"#14181b\" stroke-width=\"3\" stroke-linejoin=\"round\"><path d=\"M30 36h36v28H30z\"/><path d=\"M22 15h11v7h7.5v-7h15v7H63v-7h11v17q0 4-4 4H26q-4 0-4-4z\"/><rect x=\"26\" y=\"63\" width=\"44\" height=\"7.5\" rx=\"2.5\"/><rect x=\"21\" y=\"75\" width=\"54\" height=\"10\" rx=\"3.5\"/></g><path d=\"M58 37.5h6.5v25H58z\" fill=\"#7f8890\"/><path d=\"M67 16.5l-3.5 6 2.5 3.5-2 4\" fill=\"none\" stroke=\"#14181b\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/><path d=\"M33 40l12 5M63 40l-12 5\" stroke=\"#14181b\" stroke-width=\"4\" stroke-linecap=\"round\"/><rect x=\"35\" y=\"47\" width=\"9\" height=\"3.6\" rx=\"1\" fill=\"#14181b\"/><rect x=\"52\" y=\"47\" width=\"9\" height=\"3.6\" rx=\"1\" fill=\"#14181b\"/><path d=\"M41 59q7-5 14 0\" fill=\"none\" stroke=\"#14181b\" stroke-width=\"3\" stroke-linecap=\"round\"/></svg>"},{"level":5,"elo":2000,"name":"Гадюка","tagline":"Холодно считает варианты и жалит без предупреждения.","tint":"#7a5cc0","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><defs><filter id=\"khod-b5-glow\" x=\"-50%\" y=\"-80%\" width=\"200%\" height=\"260%\"><feGaussianBlur stdDeviation=\"1.6\" result=\"b\"/><feMerge><feMergeNode in=\"b\"/><feMergeNode in=\"b\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter></defs><path d=\"M48 2 88 25v46L48 94 8 71V25z\" fill=\"#1d1430\" stroke=\"#6c55a0\" stroke-width=\"2\" stroke-linejoin=\"round\"/><g fill=\"#5d4a8c\" stroke=\"#0d0913\" stroke-width=\"3\" stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"><path d=\"M21 22 32 35 36 14 44 32 48 7 52 32 60 14 64 35 75 22 66 64H30z\"/><path d=\"M34 70h28l5 8H29z\"/><rect x=\"28\" y=\"63\" width=\"40\" height=\"7\" rx=\"1.5\"/><rect x=\"23\" y=\"77\" width=\"50\" height=\"9\" rx=\"2.5\"/></g><path d=\"M48 35l2.6 3.4-2.6 3.4-2.6-3.4z\" fill=\"#c6ff4d\"/><path d=\"M31 43l13 6M65 43l-13 6\" stroke=\"#0d0913\" stroke-width=\"3.6\" stroke-linecap=\"round\"/><g filter=\"url(#khod-b5-glow)\"><path d=\"M33.5 48.5 45 52.5 36 54.5z\" fill=\"#c6ff4d\"/><path d=\"M62.5 48.5 51 52.5 60 54.5z\" fill=\"#c6ff4d\"/></g><path d=\"M40 59.5q8 2.5 16-2.5\" fill=\"none\" stroke=\"#0d0913\" stroke-width=\"2.8\" stroke-linecap=\"round\"/><path d=\"M50.5 59.2l1.6 4.4 1.8-5.4z\" fill=\"#f2eefa\"/></svg>"},{"level":6,"elo":2400,"name":"Кощей","tagline":"Бессмертен за доской и видит ваш мат раньше вас.","tint":"#d11f2a","icon":"<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 96 96\"><defs><radialGradient id=\"khod-b6-halo\"><stop offset=\".35\" stop-color=\"#d0202b\"/><stop offset=\".7\" stop-color=\"#8a0d16\" stop-opacity=\".8\"/><stop offset=\"1\" stop-color=\"#3a0509\" stop-opacity=\"0\"/></radialGradient><filter id=\"khod-b6-glow\" x=\"-60%\" y=\"-120%\" width=\"220%\" height=\"340%\"><feGaussianBlur stdDeviation=\"2.2\" result=\"b\"/><feMerge><feMergeNode in=\"b\"/><feMergeNode in=\"b\"/><feMergeNode in=\"SourceGraphic\"/></feMerge></filter></defs><path d=\"M48.0 2.0L55.7 9.3L65.6 5.5L69.9 15.2L80.5 15.5L80.8 26.1L90.5 30.4L86.7 40.3L94.0 48.0L86.7 55.7L90.5 65.6L80.8 69.9L80.5 80.5L69.9 80.8L65.6 90.5L55.7 86.7L48.0 94.0L40.3 86.7L30.4 90.5L26.1 80.8L15.5 80.5L15.2 69.9L5.5 65.6L9.3 55.7L2.0 48.0L9.3 40.3L5.5 30.4L15.2 26.1L15.5 15.5L26.1 15.2L30.4 5.5L40.3 9.3z\" fill=\"#0d090b\" stroke=\"#7a141c\" stroke-width=\"2\" stroke-linejoin=\"miter\"/><circle cx=\"48\" cy=\"46\" r=\"44\" fill=\"url(#khod-b6-halo)\"/><g fill=\"#17121a\" stroke=\"#000\" stroke-width=\"3\" stroke-linejoin=\"miter\" stroke-miterlimit=\"10\"><path d=\"M25 35 28 13 37 25 48 4 59 25 68 13 71 35z\"/><path d=\"M27 34h42l-4 25q-17 9-34 0z\"/><path d=\"M33 70h30l6 8H27z\"/><rect x=\"28\" y=\"62\" width=\"40\" height=\"8\" rx=\"1.5\"/><rect x=\"22\" y=\"77\" width=\"52\" height=\"9\" rx=\"2.5\"/></g><path d=\"M48 24l3 4.5-3 4.5-3-4.5z\" fill=\"#d11f2a\"/><g filter=\"url(#khod-b6-glow)\"><path d=\"M31 40 45 45.5 43 50 33.5 47z\" fill=\"#ff2a2a\"/><path d=\"M65 40 51 45.5 53 50 62.5 47z\" fill=\"#ff2a2a\"/></g><path d=\"M35 43.5 42.5 46.5 41.5 48z\" fill=\"#ffd2c4\"/><path d=\"M61 43.5 53.5 46.5 54.5 48z\" fill=\"#ffd2c4\"/><path d=\"M36 54l3.5 3.5 3-3.5 3 3.5 3-3.5 3 3.5 3-3.5 3 3.5 3.5-3.5\" fill=\"none\" stroke=\"#e0333c\" stroke-width=\"2\" stroke-linejoin=\"miter\" stroke-linecap=\"round\"/></svg>"}];
+const url = c => 'data:image/svg+xml;utf8,' + encodeURIComponent(PIECES[c]);
+const q = new URLSearchParams(location.search);
+const screen = q.get('s') || 'menu';
+if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+document.getElementById('s-' + screen).classList.add('on');
+const tabFor = { menu: 'menu', bots: 'menu', online: 'menu', game: 'play' };
+document.querySelector(`.tabs a[data-t="${tabFor[screen]}"]`).setAttribute('aria-current', 'page');
+
+document.querySelectorAll('[data-bot]').forEach(el => { el.innerHTML = BOTS[+el.dataset.bot - 1].icon; });
+document.querySelectorAll('[data-piece]').forEach(el => { el.src = url(el.dataset.piece); });
+
+const botsEl = document.getElementById('bots');
+for (const b of BOTS) {
+  const d = document.createElement('div');
+  d.className = 'bot'; d.setAttribute('role', 'radio'); d.setAttribute('aria-checked', String(b.level === 3)); d.tabIndex = b.level === 3 ? 0 : -1;
+  d.style.setProperty('--tint', b.tint);
+  d.innerHTML = `<span class="bi">${b.icon}</span><span class="lv">Уровень ${b.level}</span><b>${b.name}</b><span class="elo">≈ ${b.elo}</span><p>${b.tagline}</p>`;
+  botsEl.append(d);
+}
+
+function drawBoard(el) {
+  const marks = Object.fromEntries((el.dataset.marks || '').split(',').filter(Boolean).map(s => s.split(':')));
+  const rows = el.dataset.fen.split('/');
+  rows.forEach((r, ri) => { let fi = 0; for (const ch of r) {
+    if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) sq(el, ri, fi++, null, marks); }
+    else sq(el, ri, fi++, (ch === ch.toUpperCase() ? 'w' : 'b') + ch.toUpperCase(), marks);
+  }});
+}
+function sq(el, r, f, p, marks) {
+  const d = document.createElement('div'); const name = 'abcdefgh'[f] + (8 - r);
+  d.className = 'sq' + ((r + f) % 2 ? ' d' : '') + (marks[name] ? ' ' + marks[name] : '');
+  if (p) { const i = document.createElement('img'); i.src = url(p); i.alt = ''; if (el.dataset.ghost === name) i.className = 'ghost'; d.append(i); }
+  if (f === 0) d.insertAdjacentHTML('beforeend', `<span class="c r">${8 - r}</span>`);
+  if (r === 7) d.insertAdjacentHTML('beforeend', `<span class="c f">${'abcdefgh'[f]}</span>`);
+  el.append(d);
+}
+document.querySelectorAll('.board[data-fen]').forEach(drawBoard);
+
+// drag demo: the knight from b1 is lifted and hovering over c3 (slightly off-centre, as under a real cursor)
+const gb = document.getElementById('gboard');
+gb.insertAdjacentHTML('beforeend',
+  `<img class="lifted" src="${url('wN')}" alt="" style="left:calc(12.5% * 2 - 2.2%);top:calc(12.5% * 5 - 3.4%)">` +
+  `<svg class="cursor" viewBox="0 0 24 24" style="left:calc(12.5% * 2.5 - 2.2% - 6px);top:calc(12.5% * 5.5 - 3.4% - 4px)"><path d="M8 11V6.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V10m0-.5a1.5 1.5 0 0 1 3 0v1m0 0a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.5a6 6 0 0 1-5-2.7L4.6 14.5a1.6 1.6 0 0 1 2.6-1.8L8 14" fill="#fff" stroke="#111" stroke-width="1.4" stroke-linejoin="round"/></svg>`);
+
+// phone: opponent strip above the board
+const mq = matchMedia('(max-width: 699px)');
+if (mq.matches && screen === 'game') {
+  const [opp, me] = document.querySelectorAll('.side .pl');
+  document.getElementById('opp-phone').replaceWith(opp);
+  gb.after(me);                                   // phone: opponent above the board, you below it
+}
+document.getElementById('tt').onclick = () => { const h = document.documentElement; h.dataset.theme = h.dataset.theme === 'dark' ? 'light' : 'dark'; };
+</script>
+</body>
+</html>

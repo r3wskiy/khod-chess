@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+desktop/node_modules/
+
+# builds
+dist/
+dist-web/
+dist-web-local/
+dist-*/
+dist-ssr/
+desktop/web/
+desktop/out/
+
+# logs / local
+logs
+*.log
+npm-debug.log*
+*.local
+.env
+.env.*
+
+# editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+Thumbs.db
+*.sw?

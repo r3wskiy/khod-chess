@@ -1,0 +1,360 @@
+# BUGS — chess-tester report
+
+Build under test: `npm run build` → `dist/`, served from a sub-path (`/a/b/`), Chromium 1243,
+1400×900 and 390×844, light + dark. Real Stockfish 18 lite in the browser and in Node.
+
+Summary: **1 critical, 2 major, 8 minor** (11 total). **All 11 fixed** (chess-programmer); all tests below pass. Every bug has a failing test; everything else
+that was checked passes and stays as a regression test.
+
+## How to run
+
+```
+npx vitest run                         # unit tests (the bug tests below fail until they are fixed)
+npm run test:engine                    # existing real-engine smoke test
+node tests/engine-tester.node.mjs      # tester: real engine (levels, mate/stalemate/single move, races)
+# e2e: serve dist under a sub-path first
+mkdir -p /tmp/srv/a/b && cp -r dist/* /tmp/srv/a/b/ && (cd /tmp/srv && python3 -m http.server 8765 &)
+node tests/e2e/game-end-history.mjs    # BUG-006
+node tests/e2e/play-flows.mjs          # BUG-009
+node tests/e2e/hint-count.mjs          # BUG-008
+node tests/e2e/review-train.mjs        # BUG-011
+node tests/e2e/visual.mjs              # BUG-007, BUG-010
+node tests/e2e/races.mjs               # passes
+node tests/e2e/storage-denied.mjs      # passes
+```
+`APP_URL` / `SHOTS` env vars override the URL and the screenshot folder
+(default `/mnt/project-files/chess/screenshots/tester/`). Exit code 1 = a check failed.
+
+---
+
+### BUG-006 · critical · Games that end on the board are not saved (mate, stalemate, draws)
+- **Status: Fixed** — `screens/play.ts`: the `gameover` handler saves once per game via a `finishedSaved` flag (reset on `newgame`) instead of comparing with `lastStatus`, which `change` had already set to «over».
+- **Steps:** Разбор → paste FEN `6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1` → «Играть отсюда» → play Ra8#.
+  Or lose to a mate from the engine. Then open Прогресс.
+- **Expected:** the game is in `khod:history.v1` and in «Последние партии»; it counts in the tiles, results by
+  level, and its first review saves the accuracy and adds the player's mistakes to Тренировка (as it does
+  for resigned games).
+- **Actual:** only resignations are saved. Games ended by checkmate (player's or engine's), stalemate,
+  threefold repetition, the 50-move rule or insufficient material never reach the history. Because of
+  that, «Разобрать партию» has no `gameId`: no accuracy in Прогресс, no automatic puzzles.
+  Of the 3 games in the test (2 mates + 1 resignation) Прогресс shows 1.
+- **Cause (for the programmer):** `GameController.playerMove()` / `engineTurn()` emit `move` → `change` →
+  (`checkGameOver`) `gameover`. In `screens/play.ts` the `change` handler already sets
+  `lastStatus = game.status()` (over), so the `gameover` handler's `if (!lastStatus.over) saveFinished(st)`
+  is skipped. `resign()` emits `gameover` before `change`, which is why only resignations work.
+- **Test:** `tests/e2e/game-end-history.mjs`
+
+### BUG-001 · major · Imported FEN with impossible castling rights allows castling without a rook
+- **Status: Fixed** — `parseFen` drops castling rights whose king/rook are not on their start squares and an en-passant square no double step could produce (also for the `[FEN]` tag in PGN); `notes` → Разбор shows «Права на рокировку исправлены: KQ → K (король или ладья не на исходном поле)» / «Невозможное поле взятия на проходе e3 убрано».
+- **Steps:** Разбор → FEN `4k3/8/8/8/8/8/8/4K2R w KQ - 0 1` → «Играть отсюда» → click e1: c1 is offered → O-O-O.
+  Also `4k3/8/8/8/8/8/8/3K3R w K - 0 1` (king on d1) → «O-O» is legal.
+- **Expected:** `parseFen` drops (or rejects with a Russian message) castling rights whose king/rook are
+  not on their start squares. Only O-O should be possible in the first position, nothing in the second.
+- **Actual:** `parseFen` keeps the flags and chess.js generates castling without checking for the
+  rook or the king square. The game, PGN and engine input then contain an illegal move.
+- **Test:** `tests/rules.test.ts` › «BUG-001 …» (2 tests)
+
+### BUG-007 · major · Phone: the end of Прогресс is hidden under the bottom tab bar
+- **Status: Fixed** — `styles.css` (phone): `body { height: auto; min-height: 100% }` so its padding under the fixed tab bar counts in the scroll height.
+- **Steps:** 390×844, Прогресс, scroll to the very end.
+- **Expected:** the last panel («Последние партии»: its button, or the last table rows with «Разбор») is fully
+  above the fixed tab bar, as on the other screens.
+- **Actual:** the content ends at y=832 while the tab bar starts at y=788. The button in «Последние
+  партии» is almost entirely covered and can't be tapped (light and dark).
+  Screenshot: `screenshots/tester/vis-phone-light-progress-end.png`.
+- **Test:** `tests/e2e/visual.mjs` («phone-* progress: content not hidden under the bottom tab bar»)
+
+### BUG-002 · minor · A malformed FEN is reported as a PGN error
+- **Status: Fixed** — `detectImport` treats any first word with «/» and only letters/digits as FEN, so FEN errors get FEN messages.
+- **Steps:** Разбор → `rnbqkbnr/pppppppp/8/8/8/8/RNBQKBNR w KQkq - 0 1` (7 ranks), or a FEN with an invalid piece letter.
+- **Expected:** a FEN message such as «Расстановка в FEN должна содержать 8 горизонталей…».
+- **Actual:** «Не удалось разобрать PGN (строка 1, символ 1)». `detectImport` only treats exactly 8 ranks
+  of valid characters as FEN.
+- **Test:** `tests/notation.test.ts` › «BUG-002 …»
+
+### BUG-003 · minor · Short FEN forms are rejected
+- **Status: Fixed** — `parseFen` completes short forms (placement only → `w - - 0 1`, 4 fields → `0 1`, etc.).
+- **Steps:** paste `rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3` (4 fields, EPD style, which many
+  sites and books produce) or the placement-only `rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR`.
+- **Expected:** accepted. Missing counters default to `0 1`, and a missing side to move defaults to `w - -`.
+- **Actual:** «FEN должен состоять из 6 полей, разделённых пробелами».
+- **Test:** `tests/notation.test.ts` › «BUG-003 …» (2 tests)
+
+### BUG-004 · minor · A PGN file with several games can't be imported
+- **Status: Fixed** — `splitPgnGames()` in notation.ts; `parsePgn`/`detectImport` load the first game and add the note «В PGN несколько партий, загружена первая» (shown in Разбор); only the first game's text is kept as the PGN.
+- **Steps:** paste two games (`[Event "1"] … 1-0` then `[Event "2"] … 0-1`).
+- **Expected:** the first game loads, or a clear Russian message («В тексте несколько партий — вставьте одну»).
+- **Actual:** «Не удалось разобрать PGN (строка 5, символ 1)».
+- **Test:** `tests/notation.test.ts` › «BUG-004 …»
+
+### BUG-005 · minor · Storage: after a quota error, reads return the old value
+- **Status: Fixed** — `createStore` remembers keys whose last write (or remove) failed and serves them from the memory mirror until a write succeeds.
+- **Steps:** `createStore()` with a working localStorage. `set('a','1')` succeeds, then localStorage starts
+  throwing `QuotaExceededError`, then `set('a','2')`, then `get('a')`.
+- **Expected:** `'2'`. The memory mirror holds the newer value.
+- **Actual:** `'1'`. `get()` prefers `localStorage.getItem()` over the mirror. Within a session the app
+  can read stale settings or a stale unfinished game (`game.current.v1`) after the quota is hit.
+- **Test:** `tests/trainer-tester.test.ts` › «BUG-005 …»
+
+### BUG-008 · minor · Pressing «Подсказка» again in the same position spends another hint
+- **Status: Fixed** — «Подсказка» does nothing while the arrow for the current position is shown (button stays enabled, the counter is unchanged).
+- **Steps:** new game, press «Подсказка · 3» → arrow, counter 2. Press it again without moving.
+- **Expected:** the same arrow stays and the counter stays at 2 (or the button is disabled while a hint is shown).
+- **Actual:** the counter drops to 1 for the same arrow. An accidental double tap uses up 2 of the 3 hints.
+- **Test:** `tests/e2e/hint-count.mjs`
+
+### BUG-009 · minor · Castling by clicking the king and then its rook is not supported
+- **Status: Fixed** — `MoveTarget.alias` in board.ts (no dot drawn): castling moves get the rook square as an alias (`castlingRookSquare`), so king→rook by click or drag castles; used in Игра and Тренировка.
+- **Steps:** FEN `r3k2r/pppq1ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPPQ1PPP/R3K2R w KQkq - 0 1` → «Играть отсюда»
+  → click e1, then h1.
+- **Expected:** O-O, as on lichess and chess.com. Dragging/clicking the king two squares (g1/c1) works and is tested.
+- **Actual:** h1 is not a target. The click selects the rook instead.
+- **Test:** `tests/e2e/play-flows.mjs` («O-O by clicking king then its rook (h1)»)
+
+### BUG-010 · minor · Phone: a move badge on the h-file sticks out of the screen (horizontal scroll)
+- **Status: Fixed** — Badges in the rightmost column get `.edge-r`; on phones it is `translate(-100%, -30%)`, inside the board.
+- **Steps:** 390×844, any game where the player's move lands on the h-file (e.g. h2-h4). Wait for the badge.
+- **Expected:** the badge stays inside the viewport and the page doesn't scroll sideways.
+- **Actual:** the badge (`translate(-70%,-30%)` at `left: 100%`) reaches x=396 on a 390px screen, so the page
+  gets 6px of horizontal scroll. Screenshot `vis-phone-badge-h-file.png`.
+- **Test:** `tests/e2e/visual.mjs` («phone: badge on the h-file …», 2 checks)
+
+### BUG-011 · minor · An imported PGN where «Игрок» is Black is shown from White's side
+- **Status: Fixed** — Разбор orientation = `playerColor ?? guessPlayer(headers) ?? 'w'`.
+- **Steps:** Разбор → PGN with `[White "Соперник"] [Black "Игрок"]` (for example, a game copied from the app).
+- **Expected:** the board is oriented to Black, the same side that «Чьи ошибки» already defaults to (`guessPlayer`).
+- **Actual:** `load()` uses `loaded.playerColor ?? 'w'` for the orientation and ignores the header guess.
+- **Test:** `tests/e2e/review-train.mjs` («imported game where «Игрок» is Black is shown from Black's side»)
+
+---
+
+## Programmer's note on one existing test
+
+- `tests/game.test.ts` › «parseFen messages» (the programmer's own phase-1 test, not a tester file) expected
+  `… w KQkq -` (3 fields) to be rejected with «6 полей». That contradicts BUG-003, so that one assertion now
+  expects the completed FEN, and a 7-field FEN is checked for the «6 полей» message instead. No tester test was changed.
+
+## Checked and passing (regression tests)
+
+- **Rules** (`tests/rules.test.ts`): castling on both sides for both colours (SAN/UCI). Castling is refused
+  out of, through and into check, with a piece in between, and after the king or rook moved (b1 attacked
+  still allows O-O-O). En passant only right after the double step, a pinned ep capture is illegal, the ep
+  FEN square works. All four promotions, including underpromotion and capture-promotion, and the UI
+  `isPromotion`. Mate, stalemate, automatic threefold repetition and the 50-move rule (mate on ply 100 wins).
+  Insufficient material: K–K, KB–K, KN–K and same-colour KB–KB; opposite-colour bishops play on.
+  Perft from the start 20/400/8902/197281, Kiwipete 48/2039/97862, position 3 to depth 4.
+- **FEN/PGN** (`tests/notation.test.ts`): headers, comments, variations, NAGs, `;` comments, results, CRLF,
+  BOM. Russian errors. Custom-FEN games starting with Black. Export→import round trip (promotion, ep,
+  castling, mate, resignation with SetUp/FEN/Termination).
+- **Review** (`tests/review-tester.test.ts`): win% symmetry, monotonicity and bounds. Class boundaries at
+  2/5/10/20 ± ε for White and Black. Mate in N for both sides and being mated. Accuracy stays in 0..100.
+  Volatility weights give one per move for 1–130 plies. Black blunder sign handling, review from a custom
+  FEN, a game ending in mate or stalemate, cancellation.
+- **Trainer/history/storage** (`tests/trainer-tester.test.ts`, run in UTC+3): local `dayKey` right after
+  midnight, the Leitner schedule 1→3→7→14→14 across month and year ends, fail → box 0, dedupe ignores
+  move counters, only the player's mistakes and blunders count, accept list, a localStorage that throws
+  (including its getter), corrupt JSON.
+- **Real engine** (`tests/engine-tester.node.mjs`): levels 1–6 play legal moves, including a promotion
+  position and Kiwipete. Stalemate gives cp 0 with bestmove null, mated positions give ±100000, a single
+  legal move gives one line, mate signs are right. Live + badge + reply + hint fired together 5 times,
+  `stop()` and abort, and 10 rapid navigation analyses all behave.
+- **UI e2e**: playing Black (the engine moves first, flipped geometry), undo after the reply and while the
+  engine thinks, rapid and double clicks, hint arrow on a flipped board, reload persistence (game, hints,
+  tab, theme, puzzles). Castling by dragging and by clicking two squares, including Black on a flipped
+  board. Promotion picker: capture plus underpromotion, cancel, Black. Resign → review → «Попробовать снова».
+  PGN import plus graph and keyboard navigation (arrows inside the textarea are ignored), adding puzzles
+  with dedupe, solving and failing a training puzzle. Races: new game, resign, reload and tab switch
+  while the engine thinks. Storage denied or full. No horizontal overflow on any tab (except BUG-010),
+  text contrast ≥ 3:1 in light and dark, Tab order and focus rings, F to flip, Esc closes the dialog,
+  correct arrows on a flipped review board. No console errors or warnings in any script.
+
+Screenshots: `/mnt/project-files/chess/screenshots/tester/` (`end-*`, `play-*`, `review-*`, `train-*`, `vis-*`).
+
+---
+
+## Round 2 — e2e adjustments (chess-programmer)
+
+The app now always opens on «Меню» (DESIGN.md «Раунд 2 · Навигация»: the last tab is no longer restored; an
+unfinished game is offered by the «Продолжить партию» card). No assertion was weakened:
+- `lib.mjs` `open()` now clicks the requested tab, default «Игра» (before, «Игра» was the default start screen).
+- new helper `reloadPlay(page)` = reload + click «Игра»; used instead of `page.reload()` in `play-flows.mjs`,
+  `hint-count.mjs`, `races.mjs` (the restored game is checked exactly as before).
+- `review-train.mjs`: «reload keeps the last tab (Тренировка)» contradicts the new spec; replaced by two checks —
+  reload opens the menu, and Тренировка is reachable with puzzles intact (theme/puzzle persistence checks unchanged).
+- New script `tests/e2e/round2-ui.mjs` (71 checks): menu, bot picker, sounds via a stub AudioContext, drag lift/ghost/
+  outline/settle, illegal drop, silent history browsing, mute + volume persistence, bot clocks + flag on time,
+  continue card, ONLINE_UNAVAILABLE without the dev link, #dev-online demo (two boards: join, moves, draw offer/
+  decline, resign, rematch with colour swap), two pages over BroadcastChannel, install button / dock icon with a
+  stubbed `window.claude`. Screenshots → `screenshots/round2-ui/`.
+
+---
+
+# Round 2 — chess-tester report
+
+Build under test: `dist/` from the round-2 sources, served at `http://localhost:8765/a/b/`, Chromium 1243.
+Areas: online protocol (core with `FakeRoomHub`, and the browser through the **real** `window.claude.use('room')` path
+with each player in its own browser context and a Node relay acting as the room server), bots and menu, install
+button, drag animation, sounds, regression, screenshots.
+
+Summary: **0 critical, 5 major, 6 minor** (11 new: BUG-012 … BUG-022). Every bug has a failing test.
+All previous tests still pass (vitest 221/221, all 8 earlier e2e scripts incl. `round2-ui.mjs`).
+
+## How to run (round 2)
+
+```
+npx vitest run tests/online-tester.test.ts   # BUG-012…018 (15 failing tests) + 11 passing regression tests
+# e2e (serve dist under /a/b/ first, see above)
+node tests/e2e/tester-r2-online.mjs   # BUG-014, 015, 019, 020 — real claude.use('room') path, 3 devices + relay
+node tests/e2e/tester-r2-board.mjs    # BUG-021, 022 — drag edge cases + sounds
+node tests/e2e/tester-r2-menu.mjs     # passes — bots 1–6 / engine options, random colour, bot flag, install, visuals
+```
+Screenshots: `/mnt/project-files/chess/screenshots/tester-round2/` (`SHOTS` env overrides).
+
+### BUG-012 · major · Draw accepted while the offerer moves: one side ends in a draw, the other keeps playing
+- **Steps:** online game, White to move. White clicks «Предложить ничью» and then (as players do) makes a move.
+  Black presses «Принять» before White's move arrives.
+- **Expected:** both clients end in the same state (either both drawn at ply n, or the offer is stale on both and
+  the game continues).
+- **Actual:** Black computes `drawOffer = n, drawAccept = n` → «Ничья по соглашению», saves the game and ignores
+  White's move (result set). White has n+1 moves, Black's `drawAccept` is n ≠ n+1 → no result; White waits forever
+  for a Black move that never comes (Black's clock never flags either). The two sides permanently disagree.
+- **Cause:** `computeResult` compares offers with each client's own `moves.length`; `mergeMoves` refuses moves once
+  `result` is set. A fix: when the accept arrives after the offerer moved, treat the accepted ply as authoritative
+  (truncate / or only let the offerer move once the offer is withdrawn), or ignore an accept for a ply that is no
+  longer the agreed last ply on both sides.
+- **Test:** `tests/online-tester.test.ts` › «BUG-012 …»
+- **Status: Fixed** — `computeResult` is an absolute-state merge rule: the earliest terminal event by ply wins (chess end, resign, flag/time claim, agreement) and every client cuts its move list at that ply. An accept is bound to the offer ply k and counts only if no one but the offerer moved after k (its move was in flight), so the offerer's in-flight move is void on both sides; results are monotone (only replaced by an earlier-ply one → `resultChanged`, history record updated). Extra tests in `tests/online-identity.test.ts` (accept vs. the offerer's mating move).
+
+### BUG-013 · major · Anyone in the room can impersonate a player who is away (resign, play moves in their name)
+- **Steps:** online game in progress; the guest's connection drops (or the guest reloads). A third person in the room
+  copies the guest's public presence (cid, seq, moves — all visible to every peer) and publishes it with
+  `resign: 1`, or with one more legal Black move.
+- **Expected:** the host's game is not affected by a peer that is not the bound guest.
+- **Actual:** the host accepts it: «Победа — сдача», or the forged move is played on the host's board (after which the
+  real guest's list no longer extends the host's, so the game is stuck). Binding is by the self-declared `cid`, which
+  is public. (The existing test only forges a move of the *wrong* colour, which is rejected.)
+- **Note:** a fix needs a secret the spectators cannot see, e.g. each player publishes an ECDH public key, both derive a
+  shared key and sign/HMAC their presence (moves, flags, seq); the key pair is kept in localStorage so reload/rejoin
+  still works. At least: never adopt a second peer that claims the bound cid while binding is in doubt.
+- **Test:** `tests/online-tester.test.ts` › «BUG-013 …» (2 tests)
+- **Status: Fixed** — seats are bound to platform-stamped identity, never to ids inside presence: `by` (user id, when the `user` capability is declared) else `peer` (document). A reloaded player (new `peer`, `by` null) reclaims its seat with the next link of a per-game SHA-256 hash chain whose secret lives only in its localStorage (`src/core/seat.ts`); a copied link never verifies as *later*, copies of the current link make the owner publish the next one, a newer tab of the same player supersedes the old one. `FakeRoomHub` now stamps `peer`/`by` like the platform (`hub.client(label, { user })`; `reconnect()` keeps the document's peer id). Both tester tests unchanged; verified they still fail with the old `online.ts` and pass now. NOTES.md «Online identity».
+
+### BUG-014 · major · Result of an online game is not saved: finished games come back as «Незаконченная партия»
+- **Steps:** online game; the opponent resigns (or a draw is agreed). Go to Меню. Or: reload the page after the loser
+  has left and open the card.
+- **Expected:** no «Продолжить партию» card for a finished game; re-opening it by code shows the result.
+- **Actual:** Меню immediately offers «Продолжить партию · Против: Борис» for the game you just won
+  (`savedOnlineGames().over` and `onlineContinue()` only look at *own* `resign`/`flag` and chess.js end; the result is
+  not persisted). After a reload with the opponent gone the board is live again with «Предложить ничью / Сдаться»
+  and the opponent's resignation is forgotten (screenshots `BUG-014-continue-finished-game.png`,
+  `BUG-014-after-reload.png`).
+- **Test:** `tests/online-tester.test.ts` › «BUG-014 …» (3 tests); `tests/e2e/tester-r2-online.mjs` (2 checks)
+- **Status: Fixed** — the result (with its end ply) and end clocks are persisted in the saved record; a restored finished game is `over`; `savedOnlineGames().over` / the menu use `isSavedOver()` (persisted result, own resign/flag, finished position).
+
+### BUG-015 · minor · After a reload the opponent's clock is wrong (frozen, or reset to the full time)
+- **Steps:** timed online game (e.g. 3+2); it is the opponent's move; reload the page and continue.
+- **Expected:** the opponent's clock keeps running from where it was.
+- **Actual:** `oppTurnStart` is not persisted, so the opponent's clock no longer runs; if the opponent is not
+  present at that moment the clock even shows the full base time (`3:00`) because `oppP` is null.
+- **Test:** `tests/online-tester.test.ts` › «BUG-015 …»; `tests/e2e/tester-r2-online.mjs` («BUG-015 …»)
+- **Status: Fixed** — `oppTurnStart` (wall time) and the opponent's last published clock (`oppClock`) are persisted and kept while the opponent is away, so its clock keeps running from the last published value after a reload.
+
+### BUG-016 · major · An opponent who leaves a timed game never loses on time — the game hangs forever
+- **Steps:** timed online game; on their own move the opponent closes the tab (rage-quit). Wait until their clock is
+  far below zero.
+- **Expected:** the remaining player wins on time (automatically once the absent opponent's clock is out, or via a
+  «Засчитать победу» action), and the game goes to history.
+- **Actual:** only the owner may flag its own clock, so nothing happens: the clock shows 0.0, status «Соперник
+  отключился», the game is never over and never saved. The only way out is to resign or leave.
+- **Test:** `tests/online-tester.test.ts` › «BUG-016 …»
+- **Status: Fixed** — automatic time claim: opponent away (> 5 s) and its clock ≤ −1 s (or present but its client did not flag for 5 s) → presence `claim: ply` = flag of the side to move; draw if the claimant has only its king. Clocks freeze at the end.
+
+### BUG-017 · minor · Long online games: presence exceeds 4 KiB at ~542 plies, then the game freezes
+- **Steps:** a legal game longer than ~540 plies (`MAX_MOVES` allows 600).
+- **Expected:** presence stays ≤ 4096 bytes up to the move limit, or the app stops with a clear message.
+- **Actual:** at ply 542 the presence is 4099 bytes; peers (and the platform) drop it, so the last move never arrives
+  and both sides wait forever.
+- **Test:** `tests/online-tester.test.ts` › «BUG-017 …»
+- **Status: Fixed** — moves travel as `mv` = base64url of 2 bytes/ply (`encodeMoves`/`decodeMoves`; a `moves` array is still accepted on input); 600 plies ≈ 2 KB; worst-case presence (24 emoji name, all fields maxed) ≤ 4 KiB at 600 and 1000 plies (tests); `MAX_PLIES` = 1000 → draw «Предел длины партии». Size checks are in UTF-8 bytes.
+
+### BUG-018 · minor · `cleanName` keeps invisible/line-breaking characters and can split an emoji
+- **Expected:** names are stripped of U+2028/U+2029 (line/paragraph separator), U+061C, U+FEFF, U+2060…; truncation
+  to 24 must not leave a lone surrogate.
+- **Actual:** these characters pass through (U+2028 breaks the line in cards and the PGN header); `'a'×23 + '😈'`
+  becomes 23 a's + a lone high surrogate.
+- **Test:** `tests/online-tester.test.ts` › «BUG-018 …» (6 tests)
+- **Status: Fixed** — `cleanName` strips \p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}\p{Co}, collapses \p{Zs}, truncates by grapheme clusters (Intl.Segmenter, code-point + combining-mark fallback) to 24 clusters / 48 UTF-16 units.
+
+### BUG-019 · major · An online game whose player name contains `"` cannot be reviewed (corrupt PGN in history)
+- **Steps:** host names himself `Вася "Шах"` (any `"` or `\`), play an online game to the end, press «Разбор»
+  (or open it from Прогресс).
+- **Expected:** the game opens in Разбор.
+- **Actual:** «Не удалось разобрать PGN (строка 5, символ 1)»: `onlinePgn()` writes the name into the `[White "…"]`
+  tag without escaping, so the PGN stored in `khod:history.v1` is invalid for both players (an opponent can break
+  your history). Fix: escape `\` and `"` in tag values (or strip `"` in `cleanName`).
+- **Test:** `tests/e2e/tester-r2-online.mjs` («BUG-019 …»), screenshot `online-review-guest.png`
+- **Status: Fixed** — `pgnTagValue()` escapes `\` and `"` (and drops line breaks) for the online PGN; `parsePgn` accepts escaped tag values (chess.js 1.4 cannot: such tag lines are unescaped and set after loading). `tests/pgn-escape.test.ts`.
+
+### BUG-020 · minor · Re-opening a finished online game replays the win/lose sound
+- **Steps:** finish an online game (mate), reload, open the online screen and enter the same code.
+- **Expected:** silent (nothing happened); the game is not saved again (this part works).
+- **Actual:** `connect()` → `computeAndAnnounce()` emits `gameover` again and the view plays `win`/`lose`.
+- **Test:** `tests/e2e/tester-r2-online.mjs` («BUG-020 …»)
+- **Status: Fixed** — `gameover` is emitted only for a live transition (the game was seen unfinished in this session); a game restored finished or first seen finished (late spectator) is silent.
+
+### BUG-021 · minor · Resigning while the promotion picker is open leaves the pawn drawn on the 8th rank
+- **Steps:** FEN `8/P6k/8/8/8/8/8/4K3 w - - 0 1` → «Играть отсюда», play Ke2, then drag a7→a8 (picker opens),
+  press «Сдаться» twice.
+- **Expected:** the picker closes and the pawn goes back to a7.
+- **Actual:** the pawn stays drawn on a8 (the game record has it on a7): `setInteractive(false)` / `setPosition()`
+  call `closePromo()` without `snapBack()`, and the unchanged a7 square is not re-placed.
+  Screenshot `BUG-021-pawn-left-on-a8.png`. Same path on any game end while the picker is open (flag).
+- **Test:** `tests/e2e/tester-r2-board.mjs` («BUG-021 …»)
+- **Status: Fixed** — `closePromo()` snaps the pawn back to its origin unless the move is being committed; every close path (game end, `setInteractive(false)`, `setPosition`, flip, shade click) goes through it.
+
+### BUG-022 · minor · A second finger/pointer during a drag cancels it and can make its own move
+- **Steps:** drag a piece with one pointer; while holding it, a second pointer (second finger, palm) goes down on
+  another own piece and slides two squares.
+- **Expected:** the second pointer is ignored while a drag is active (chessground behaviour).
+- **Actual:** `onDown` cancels the first drag and starts a new one for the second pointer; releasing it plays that
+  move (a2-a4 in the test).
+- **Test:** `tests/e2e/tester-r2-board.mjs` («BUG-022 …»)
+- **Status: Fixed** — `onDown` ignores any pointer other than the one that owns the active drag.
+
+## Round 2 — checked and passing
+
+- **Online core** (`tests/online-tester.test.ts`): HTML names kept as text, RLO stripped; wrong types / cyclic
+  presence never throw; 300-ply presence < 4 KiB in UTF-8 bytes with a long Cyrillic name; both players reload at
+  once and continue; a spectator publishing `role: guest` with its own cid cannot take over; a second host with
+  the same code does not steal the guest; both players moving at once (only the side to move succeeds); rematch
+  crossed with an immediate resign — same result, `gameover` exactly once per game on each side; `gameover` once
+  on both players and the spectator (mate); increment only to the mover; a move made while both were offline is
+  delivered.
+- **Online in the browser** (`tester-r2-online.mjs`, real `claude.use('room')` path, 3 contexts): join, spectator
+  (no buttons, clicks do nothing, «Победа чёрных», hears neither win nor lose), HTML name rendered as text (no
+  `<img>`, no script), bidi stripped, reload of guest then host with «Продолжить партию», mate → «Поражение/Победа
+  — мат», sounds check+win for the Black winner and lose for White, history saved once on **both** devices and not
+  again after reopening, review of an online game (plain names), hostile peers (100 KB name, wrong types, forged
+  spectator resign, null/strings/arrays) do not disturb the game, own presence ≤ 341 B, «Соперник отключился»
+  after ~5 s and the absent opponent's clock keeps running.
+- **Bots & menu** (`tester-r2-menu.mjs`): levels 1–6 — card text, opponent card name/«≈ Elo · уровень N», six
+  different icons, engine options (levels 1–2 `Skill Level 0`; 3–6 `UCI_LimitStrength` + `UCI_Elo` 1400…2400),
+  movetime 100…1000, level saved with the game; «Случайно» gives both colours and stays «random» in settings;
+  the bot runs out of time → «Победа · Время истекло», win sound, saved once as 1-0/timeout, no continue card;
+  continue card while the bot is to move; install: `installed` → «Открыть приложение» + `open()` only on click,
+  `available` → `request()` only on click, failure → error line and the button works again; hidden for
+  `unavailable`, `not_granted`, a throwing `state()`, a rejecting or hanging `use()`; inside the app window the
+  dock icon is set exactly once (also after navigating) and `setOptions` is never called.
+- **Drag** (`tester-r2-board.mjs`): a drag held for 3 s is not interrupted by background analysis; off-board drop
+  snaps back silently; right click during a drag; flip (F) during a drag; castling by drag O-O, O-O-O and king onto
+  rook; promotion by drag, cancelled picker snaps back, queen with `promote` sound; flipped board as Black; touch
+  drag on a phone (lift scale 1.35, move made, first touch unlocks audio); reduced motion — scale 1, no transitions
+  or animations.
+- **Sounds**: no AudioContext before the first gesture (also after reload); move/capture/castle/check/promote by
+  kind, captured piece removed after its fade; illegal drop; hint; trainer correct/wrong; Black mates → win, Black
+  resigns → lose; silent: undo, Разбор navigation, continuing a restored game; volume persists and becomes the
+  master gain after reload; mute persists; volume 0 is silent.
+- **Visual** at 1400×900 and 390×844, light/dark: menu, bot picker (start bar above the tab bar, no clipped labels),
+  online lobby/waiting, settings dialog — no horizontal overflow, dialog fits; no console errors or warnings in any
+  script.
+- **Regression**: vitest 221/221 and all 8 earlier e2e scripts pass.
