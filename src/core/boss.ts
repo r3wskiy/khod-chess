@@ -29,6 +29,27 @@ export interface MoveVerdict {
   evalAfter: Score;
   /** win% of the team after the move (0..100) */
   teamWin: number;
+  /** evaluation before the move (best line), White's point of view — e.g. «a sacrifice that keeps the eval» */
+  evalBefore?: Score;
+}
+
+/** Strength of one stage of a persona (round 6: «The Sacrificer» — stage 1 UCI_Elo 2000 / 1.5 s, stage 2 full / 2.5 s). */
+export interface BossStage {
+  /** UCI_Elo (limited strength); null / undefined = full strength (Skill Level 20) */
+  elo?: number | null;
+  /** engine time per move, ms */
+  movetime: number;
+}
+
+/** Options of one boss move. */
+export interface BossMoveOptions {
+  signal?: AbortSignal;
+  /** the boss turn started at (the minimum delay counts from here) */
+  startedAt?: number;
+  /** persona stage (1, 2): picks `BossOptions.stages[stage]` (default: the boss's own strength) */
+  stage?: number;
+  /** a longer minimum for this move (e.g. the 2.5 s stage transition); the larger of this and minDelayMs wins */
+  minDelayMs?: number;
 }
 
 /** The boss as CoopGame / CoopLocal use it (BossPlayer in tests can be any stub). */
@@ -37,7 +58,7 @@ export interface BossPlayer {
    * The boss's move in `fen` (UCI), or null when it has none. Resolves no earlier than
    * `minDelayMs` after `startedAt` (default: the call). Rejects with EngineCancelledError when aborted.
    */
-  move(fen: string, opts?: { signal?: AbortSignal; startedAt?: number }): Promise<string | null>;
+  move(fen: string, opts?: BossMoveOptions): Promise<string | null>;
   /** Classify the move `uci` played in `fenBefore` by the side to move there. Never rejects (null on failure). */
   classify?(fenBefore: string, uci: string, opts?: { signal?: AbortSignal }): Promise<MoveVerdict | null>;
   /** The team is thinking in `fen`: start the analysis `classify` will need (optional). */
@@ -55,6 +76,8 @@ export interface BossOptions {
   pre?: { depth: number; movetime: number };
   /** analysis of the position after a team move (default depth 11, 300 ms) */
   post?: { depth: number; movetime: number };
+  /** per-stage strength (round 6); a stage without an entry plays at full strength with `movetime` */
+  stages?: Record<number, BossStage>;
   /** injectable clock / sleep (tests) */
   now?: () => number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -99,6 +122,7 @@ export class Boss implements BossPlayer {
   private post: { depth: number; movetime: number };
   private now: () => number;
   private sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+  private stages: Record<number, BossStage>;
   /** prefetched analyses of positions before a team move (by FEN) */
   private cache = new Map<string, Promise<AnalysisResult>>();
 
@@ -110,12 +134,21 @@ export class Boss implements BossPlayer {
     this.post = opts.post ?? { ...BOSS_DEFAULTS.post };
     this.now = opts.now ?? Date.now;
     this.sleep = opts.sleep ?? defaultSleep;
+    this.stages = { ...(opts.stages ?? {}) };
   }
 
-  async move(fen: string, opts: { signal?: AbortSignal; startedAt?: number } = {}): Promise<string | null> {
+  /** The engine options of a move at `stage` (full strength unless the stage limits it). */
+  strengthOf(stage?: number): BestMoveOptions {
+    const st = stage !== undefined ? this.stages[stage] : undefined;
+    if (!st) return { ...BOSS_STRENGTH, movetime: this.movetime };
+    const movetime = Math.max(50, st.movetime);
+    return typeof st.elo === 'number' ? { elo: st.elo, movetime } : { ...BOSS_STRENGTH, movetime };
+  }
+
+  async move(fen: string, opts: BossMoveOptions = {}): Promise<string | null> {
     const t0 = opts.startedAt ?? this.now();
-    const uci = await this.engine.bestMove(fen, { ...BOSS_STRENGTH, movetime: this.movetime, signal: opts.signal });
-    const wait = this.minDelayMs - (this.now() - t0);
+    const uci = await this.engine.bestMove(fen, { ...this.strengthOf(opts.stage), signal: opts.signal });
+    const wait = Math.max(this.minDelayMs, opts.minDelayMs ?? 0) - (this.now() - t0);
     if (wait > 0) await this.sleep(wait, opts.signal);
     if (opts.signal?.aborted) throw abortError();
     return uci;
@@ -161,7 +194,7 @@ export class Boss implements BossPlayer {
       }
       const gap = before.lines.length >= 2 ? winPercentFor(before.lines[0], color) - winPercentFor(before.lines[1], color) : undefined;
       const cls = classifyMove(scoreOf(before), evalAfter, before.bestmove, uci, color, gap);
-      return { cls, evalAfter, teamWin: winPercentFor(evalAfter, color) };
+      return { cls, evalAfter, teamWin: winPercentFor(evalAfter, color), evalBefore: scoreOf(before) };
     } catch {
       return null;
     }

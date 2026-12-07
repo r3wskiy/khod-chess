@@ -876,3 +876,55 @@ Exported for coop.ts (behaviour unchanged): `matchSeat` / `bindSeat` / `validSea
   tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron (AppImage 1.2.0) under `xvfb-run -a`;
   boss-tester passes.
 
+
+## Round 6 — «Вдвоём против стримера» (хоррор), desktop 1.3.0
+
+Fischer mode generalised into **persona-driven** code; the streamer is a second persona of the same coop engine
+(no copy of the Fischer screen). Design source: `design/streamer.ts` (portraits, lines, chat, cutscene),
+`design/streamer-sounds.ts`, DESIGN.md «Раунд 6».
+
+### Core
+- `boss.ts`: `BossOptions.stages {1: {elo, movetime}, 2: {elo: null, movetime}}`, `boss.move(fen, {stage, minDelayMs})`,
+  `strengthOf(stage)`. Stage 1 = `UCI_LimitStrength true, UCI_Elo 2000`, 1.5 s; stage 2 = Skill 20, 2.5 s. No stage
+  (Fischer) = round-5 full strength — the persona passes a stage only when it escalates.
+- `tactics.ts`: SEE (`see`, `hangsAfter`), `rookMove` (loud / quiet), `isSoundSacrifice` — for the rook / sacrifice events.
+- `coop.ts`: `CoopMode 'fischer'|'stream'` (wire `md:'s'` in presence; the code carries the mode — the guest learns it
+  from the host, a restored record emits `mode` at once). `CoopPersonaConfig` (`resolvePersona`): bossName, pgnName /
+  pgnEvent, historyMode, catalogue, `escalateOn: 'blunder'`, `stageHoldMs`, `bossReactions`. Stage: the first team
+  «Зевок» → the engine holder sets `stageAt = ply` and publishes `ph` in presence; merge = earliest ply wins
+  (`mergeStage`); irreversible within a game, persisted (`stageAt`), survives reload / takeover; the boss's first
+  phase-2 move is held ≥ `stageHoldMs` (2.5 s) after the switch. PGN tag `[Phase2Ply "n"]`. Events `stage`, `mode`.
+  `CoopLocal` got the same options (mode, personas, stageAt, `savedLocalMode`).
+- `stream-lines.ts`: stages, `streamCatalogue` (event priority, rook / sacrifice / capture rates), `streamPersonaConfig`,
+  `enterLine(stageAt)` (same first phase-2 line on both screens), deterministic chat (`chatPick(mood, seed)`,
+  `corruptChat`), nick colours. `history.ts` modes `stream` / `stream-local`.
+
+### UI
+- `screens/persona.ts` (`PersonaUI` interface; `FischerPersona` = round-5 behaviour), `screens/stream-persona.ts`
+  (`StreamPersona`, `StreamIntro`), `ui/stream.ts` + `ui/stream.css` (profile, face crossfade / corrupt hard cut,
+  eye strip following the cursor / last move, chat panel + phone ticker, warning dialog, 2.5 s `Transition`, 7.9 s
+  `StreamCutscene` with the 80 ms corrupt frame, end overlays for both phases, CRT switch-off, confetti).
+  `screens/coop-state.ts` holds the shared state mapping. `screens/fischer.ts` drives either persona.
+- Entries: menu card «Стрим (хоррор)» (online / one device), lobby tile `data-mode=stream` (4 tiles), «Создать эфир»,
+  one-device boss switch Фишер / Стример; without online play the lobby offers one device for both boss modes.
+- Warning dialog before the first intro of a room («В режиме есть пугающие образы и мерцание», toggle «Без мерцания»
+  → `settings.horrorCalm`, remembered; default on under reduced motion). Calm: no tear bands / flicker, crossfades,
+  static cutscene card «Начать · N». Flash audit: ≤ 3 full-screen changes per second.
+- Phase 2: `html.hz` dark tokens, overlays (vignette / grain / scanlines / dip), corrupt chat, slow typing (70 ms/char),
+  drone + distorted move sounds (respect mute), «Сила: максимальная». After a phase-2 win the normal theme returns
+  when the card is closed; after a loss it stays dark until leaving. Review is always the ordinary theme.
+- Progress: stream rows `▮▮` (reached phase 2) / `● LIVE`, «Стример». Disclaimer «Вымышленный персонаж. Совпадения с
+  реальными стримерами случайны.» under the side column and on the cards.
+- Test hook additions: `force {ply: MoveClass}` (read live), `log` of boss move options, `rescript` (replace the
+  remaining scripted boss moves).
+
+### Tests (round 6)
+- `tests/stream.test.ts` (22): tactics, catalogue, Boss stages, CoopLocal persona / stage / resume / rematch,
+  CoopGame mode carry, wire, simultaneous switch, reload, takeover, Fischer never escalates.
+- `npm run test:stream` (`tests/stream.node.mjs`, real Stockfish): Elo 2000 / 1.5 s, Skill 20 / 2.5 s, a real blunder
+  triggers stage 2, 2.5 s hold.
+- `tests/e2e/stream-ui.mjs` (`ONLY=local,calm,tabs,relay`, 92 checks): local desktop dark (warning, cutscene, phase 1,
+  forced blunder → transition timeline, phase 2, eyes, corrupt chat, phase-2 win + CRT, history, rematch card,
+  phase-1 win / loss cards, review, progress), calm phone, `#dev-online` two tabs (code carries the mode, per-player
+  calm, simultaneous transition, identical bubbles, guest reload in phase 2), web relay build. Screenshots →
+  `/mnt/project-files/chess/screenshots/round6-ui/`.

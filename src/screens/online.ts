@@ -5,7 +5,9 @@ import { castlingRookSquare, kingSquare } from '../board.ts';
 import { REASON_LABELS } from '../core/game.ts';
 import { pgnTagValue } from '../core/notation.ts';
 import { isCoopCode } from '../core/online.ts';
-import { savedCoopGames, type CoopGame, type CoopState } from '../core/coop.ts';
+import { savedCoopGames, type CoopGame, type CoopMode, type CoopState } from '../core/coop.ts';
+import { STREAM_TEXT } from '../../design/streamer.ts';
+import { streamFace } from '../ui/stream.ts';
 import { newCoopGame, setCoopEnv } from './fischer.ts';
 import { portrait } from '../ui/fischer.ts';
 import {
@@ -29,6 +31,7 @@ import { MoveList } from '../ui/movelist.ts';
 import { avatar, ClockView, colorPicker, pageHead, timePicker } from '../ui/widgets.ts';
 
 /** P2P: signalling + WebRTC set-up take longer than the platform room */
+type LobbyMode = 'duel' | 'fischer' | 'stream' | 'local';
 const NOT_FOUND_MS = STANDALONE ? 15000 : 6000;
 /** P2P on a very slow network: while the signalling server has not said «no such host», keep waiting up to this */
 const SLOW_JOIN_MAX_MS = 60000;
@@ -125,8 +128,11 @@ class OnlineView {
   private pendingColor: Color | 'random' = settings.onlineColor;
   private pendingTime = settings.onlineTime;
   // «Вдвоём против Фишера» (round 5): mode cards, coop create / join, one-device setup
-  lobbyMode: 'duel' | 'fischer' | 'local' = 'duel';
-  private modeEls: Record<'duel' | 'fischer' | 'local', HTMLButtonElement> | null = null;
+  lobbyMode: LobbyMode = 'duel';
+  /** one device: the boss (Fischer / the streamer) */
+  localBoss: CoopMode = 'fischer';
+  private modeEls: Record<LobbyMode, HTMLButtonElement> | null = null;
+  private lobbyNote = h('div.on-banners.st-lobbynote');
   private modesEl: HTMLElement | null = null;
   coop: CoopGame | null = null;
   private coopSt: CoopState | null = null;
@@ -454,7 +460,7 @@ class OnlineView {
     // one device needs no network: available while connecting and without online play
     if (this.lobbyMode === 'local') {
       this.renderLocal();
-      if (!this.lobby.contains(this.localPanel)) clear(this.lobby, modes, h('div.on-panels', null, this.localPanel, this.localInfo));
+      if (!this.lobby.contains(this.localPanel)) clear(this.lobby, modes, this.lobbyNote, h('div.on-panels', null, this.localPanel, this.localInfo));
       return;
     }
     if (this.mode === 'loading') {
@@ -471,6 +477,17 @@ class OnlineView {
           null,
           h('span.on-unavail-ic', null, icon('net')),
           h('p', { text: STANDALONE ? ONLINE_UNSUPPORTED_BROWSER : ONLINE_UNAVAILABLE }),
+          this.lobbyMode === 'stream' || this.lobbyMode === 'fischer'
+            ? h('button.btn-ghost', {
+                type: 'button',
+                'data-act': this.lobbyMode === 'stream' ? 'stream-local' : 'fischer-local',
+                text: this.lobbyMode === 'stream' ? 'Играть со стримером за одним устройством' : 'Играть против Фишера за одним устройством',
+                onclick: () => {
+                  this.localBoss = this.lobbyMode === 'stream' ? 'stream' : 'fischer';
+                  this.setLobbyMode('local');
+                },
+              })
+            : null,
           dev ? h('div.on-dev', null, h('a', { href: '#dev-online', 'data-dev': 'demo', text: 'Демо: два игрока на одной странице' }), h('a', { href: '#dev-online', 'data-dev': 'tabs', text: 'Демо: две вкладки этого браузера' })) : null,
         ),
       );
@@ -483,6 +500,7 @@ class OnlineView {
       clear(
         this.lobby,
         modes,
+        this.lobbyNote,
         this.resumeRow,
         h('label.on-namerow', null, h('span', { text: 'Ваше имя' }), this.nameIn),
         h('div.on-panels', null, this.createPanel, this.joinPanel),
@@ -497,7 +515,7 @@ class OnlineView {
   private modeCards(): HTMLElement | null {
     if (this.opts.label) return null;
     if (!this.modeEls) {
-      const pick = (m: 'duel' | 'fischer' | 'local') => () => this.setLobbyMode(m);
+      const pick = (m: LobbyMode) => () => this.setLobbyMode(m);
       const duel = h(
         'button.fi-mode',
         { type: 'button', role: 'radio', 'data-mode': 'duel', onclick: pick('duel') },
@@ -511,7 +529,15 @@ class OnlineView {
         h('span.fi-new', { text: '2 на 1' }),
         portrait('smug'),
         h('b', { text: 'Вдвоём против Фишера' }),
-        h('span.s', { text: 'Вы и друг ходите по очереди против чемпиона мира' }),
+        h('span.s', { text: 'По очереди против чемпиона мира' }),
+      );
+      const stream = h(
+        'button.fi-mode.stream',
+        { type: 'button', role: 'radio', 'data-mode': 'stream', onclick: pick('stream') },
+        h('span.fi-new', { text: STREAM_TEXT.mode.pill }),
+        streamFace('live', 'hype', { small: true }),
+        h('b', { text: STREAM_TEXT.mode.title }),
+        h('span.s', { text: STREAM_TEXT.mode.sub }),
       );
       const phoneIc = h('span.mi', {
         html: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M10 17.5h4"/><circle cx="9.5" cy="9" r="1.6"/><circle cx="14.5" cy="9" r="1.6"/></svg>',
@@ -520,24 +546,31 @@ class OnlineView {
         'button.fi-mode',
         { type: 'button', role: 'radio', 'data-mode': 'local', onclick: pick('local') },
         phoneIc,
-        h('b', { text: 'Вдвоём за одним устройством' }),
-        h('span.s', { text: 'Без сети: против Фишера, передавайте мышь' }),
+        h('b', { text: 'За одним устройством' }),
+        h('span.s', { text: 'Без сети, против босса' }),
       );
-      this.modeEls = { duel, fischer: boss, local };
-      this.modesEl = h('div.fi-modes', { role: 'radiogroup', 'aria-label': 'Режим' }, duel, boss, local);
+      this.modeEls = { duel, fischer: boss, stream, local };
+      this.modesEl = h('div.fi-modes.m4', { role: 'radiogroup', 'aria-label': 'Режим' }, duel, boss, stream, local);
     }
     for (const [k, el] of Object.entries(this.modeEls)) el.setAttribute('aria-checked', String(k === this.lobbyMode));
     return this.modesEl;
   }
 
-  setLobbyMode(m: 'duel' | 'fischer' | 'local') {
+  setLobbyMode(m: LobbyMode, note?: string) {
+    if (note) this.showNote(note);
     if (m === this.lobbyMode) return;
     // leaving a coop lobby that is still waiting: cancel it
-    if (m !== 'fischer' && this.coop) this.cancelCoop();
+    if (this.coop) this.cancelCoop();
     this.lobbyMode = m;
     this.lobbySig = '';
     clear(this.lobby);
     this.renderLobby();
+  }
+
+  /** «Аня вышла из эфира» etc. — shown on top of the lobby for 6 s. */
+  showNote(text: string) {
+    clear(this.lobbyNote, h('div.on-banner.neutral', { role: 'status', 'data-banner': 'lobby-note' }, h('p', null, h('span.on-dot.waiting'), h('span.on-bt', { text: text }))));
+    window.setTimeout(() => clear(this.lobbyNote), 6000);
   }
 
   private renderResume() {
@@ -547,13 +580,14 @@ class OnlineView {
     if (!g) return;
     clear(
       this.resumeRow,
-      portrait('neutral', true),
-      h('div', null, h('b', { text: 'Незаконченная партия против Фишера' }), h('span', { text: `${g.partnerName ? `С ${g.partnerName} · ` : ''}код ${g.code.toUpperCase()} · ${g.plies} ${plural(g.plies, 'полуход', 'полухода', 'полуходов')}` })),
+      g.mode === 'stream' ? streamFace('live', 'hype', { small: true }) : portrait('neutral', true),
+      h('div', null, h('b', { text: g.mode === 'stream' ? 'Незаконченная партия против стримера' : 'Незаконченная партия против Фишера' }), h('span', { text: `${g.partnerName ? `С ${g.partnerName} · ` : ''}код ${g.code.toUpperCase()} · ${g.plies} ${plural(g.plies, 'полуход', 'полухода', 'полуходов')}` })),
       h('button.btn-primary', { type: 'button', 'data-act': 'coop-resume', text: 'Продолжить', onclick: () => go('fischer', { fischer: { resume: g.code } }) }),
     );
   }
 
   private renderCoopCreate() {
+    const stream = this.lobbyMode === 'stream';
     const st = this.coopSt;
     if (this.coop && st && st.role === 'host') {
       const code = st.code.toUpperCase();
@@ -568,7 +602,7 @@ class OnlineView {
       const joined = st.partnerPresent;
       clear(
         this.createPanel,
-        h('div.on-ptop', null, h('span.eyebrow', { text: 'Ваша партия · 2 на 1' }), h('span.muted.small', { text: `Команда: ${st.teamColor === 'w' ? 'белые' : 'чёрные'}` })),
+        h('div.on-ptop', null, h('span.eyebrow', { text: stream ? 'Ваш эфир · 2 на 1' : 'Ваша партия · 2 на 1' }), h('span.muted.small', { text: `Команда: ${st.teamColor === 'w' ? 'белые' : 'чёрные'}` })),
         h('h2', { text: 'Код для напарника' }),
         h('div.on-code', { 'aria-label': `Код ${code.split('').join(' ')}`, 'data-code': st.code, 'data-coop': '1' }, ...code.split('').map((ch) => h('span', { text: ch }))),
         h('div.on-code-row', null, copyBtn, h('button.btn-ghost', { type: 'button', text: 'Отменить', onclick: () => this.cancelCoop(true) })),
@@ -588,6 +622,37 @@ class OnlineView {
       return;
     }
     const colorSeg = colorPicker(this.coopColor, (v) => (this.coopColor = v));
+    if (stream) {
+      const warnIc = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4 21 19H3z"/><path d="M12 10v4M12 16.6v.2"/></svg>';
+      clear(
+        this.createPanel,
+        h('span.eyebrow', { text: 'Новый эфир · 2 на 1' }),
+        h('h2', { text: 'Создать партию против стримера' }),
+        h('div.field', null, h('div.flabel', { text: 'Цвет команды' }), colorSeg.el),
+        h(
+          'div.fi-rule.st',
+          null,
+          streamFace('live', 'smug', { small: true }),
+          h('div', null, h('b', { text: 'Ходите строго по очереди.' }), ' Пока вы не зеваете — стример шутит и жертвует фигуры (сила ~2000). ', h('b', { text: 'Первый зевок команды' }), ' — и эфир станет другим.'),
+        ),
+        h('p.st-warnnote', { html: warnIc }, 'Пугающие образы и мерцание. Перед стартом можно включить «Без мерцания».'),
+        h(
+          'div.row',
+          null,
+          h('button.btn-big.st-btn', { type: 'button', 'data-act': 'coop-create', text: 'Создать эфир', onclick: () => void this.createCoop() }),
+          h('button.btn-ghost', {
+            type: 'button',
+            'data-act': 'stream-local',
+            text: 'За одним устройством',
+            onclick: () => {
+              this.localBoss = 'stream';
+              this.setLobbyMode('local');
+            },
+          }),
+        ),
+      );
+      return;
+    }
     clear(
       this.createPanel,
       h('span.eyebrow', { text: 'Новая партия · 2 на 1' }),
@@ -607,25 +672,37 @@ class OnlineView {
     if (!this.localNames[0].value && settings.onlineName && !this.localNames[0].dataset.touched) this.localNames[0].value = settings.onlineName;
     for (const i of this.localNames) i.oninput = () => (i.dataset.touched = '1');
     const colorSeg = colorPicker(this.localColor, (v) => (this.localColor = v));
-    const err = engineState === 'failed' ? h('p.on-err', { text: 'Движок недоступен — Фишер не может играть' }) : null;
-    const start = h('button.btn-primary.btn-big', { type: 'button', 'data-act': 'local-start', text: 'Начать партию' });
+    const stream = this.localBoss === 'stream';
+    const err = engineState === 'failed' ? h('p.on-err', { text: `Движок недоступен — ${stream ? 'стример' : 'Фишер'} не может играть` }) : null;
+    const start = h(`button.btn-big.${stream ? 'st-btn' : 'btn-primary'}`, { type: 'button', 'data-act': 'local-start', text: stream ? 'Начать эфир' : 'Начать партию' });
     start.disabled = engineState === 'failed';
     start.addEventListener('click', () => {
       const names: [string, string] = [this.localNames[0].value.trim().slice(0, 24), this.localNames[1].value.trim().slice(0, 24)];
-      go('fischer', { fischer: { local: { color: this.localColor, names } } });
+      go('fischer', { fischer: { local: { color: this.localColor, names, mode: this.localBoss } } });
     });
+    const bossSeg = h('div.seg', { role: 'radiogroup', 'aria-label': 'Против кого' });
+    for (const [m, label] of [['fischer', 'Фишер'], ['stream', 'Стример (хоррор)']] as const) {
+      const b = h('button', { type: 'button', role: 'radio', 'aria-checked': String(this.localBoss === m), 'aria-pressed': String(this.localBoss === m), 'data-boss': m, text: label });
+      b.addEventListener('click', () => {
+        this.localBoss = m;
+        this.renderLocal();
+      });
+      bossSeg.append(b);
+    }
     clear(
       this.localPanel,
       h('span.eyebrow', { text: 'Без сети · 2 на 1' }),
       h('h2', { text: 'Вдвоём за одним устройством' }),
+      h('div.field', null, h('div.flabel', { text: 'Против кого' }), bossSeg),
       h('div.field', null, h('div.flabel', { text: 'Цвет команды' }), colorSeg.el),
       h('div.field', null, h('div.flabel', { text: 'Имена (необязательно)' }), h('div.fi-names', null, ...this.localNames)),
       h(
-        'div.fi-rule',
+        `div.fi-rule${stream ? '.st' : ''}`,
         null,
-        portrait('neutral', true),
+        stream ? streamFace('live', 'smug', { small: true }) : portrait('neutral', true),
         h('div', null, h('b', { text: 'Передавайте мышь.' }), ' Первый ход команды делает первый игрок, второй — второй, и так далее. Подсказок, отмены и шкалы оценки нет.'),
       ),
+      stream ? h('p.st-warnnote', { text: '⚠ Пугающие образы и мерцание. Перед стартом можно включить «Без мерцания».' }) : null,
       err,
       start,
     );
@@ -707,7 +784,7 @@ class OnlineView {
     const g = newCoopGame(this.transport, this.opts.store);
     this.attachCoop(g);
     try {
-      const code = await g.create({ name: this.name(), color: this.coopColor });
+      const code = await g.create({ name: this.name(), color: this.coopColor, mode: this.lobbyMode === 'stream' ? 'stream' : 'fischer' });
       this.coopSt = g.getState();
       this.lobbySig = '';
       this.renderLobby();
@@ -729,7 +806,7 @@ class OnlineView {
     this.attachCoop(g);
     this.joinErr.textContent = '';
     this.joinStatus.hidden = false;
-    clear(this.joinStatus, h('span.on-dot.waiting'), h('div', null, h('b', { text: 'Подключение…' }), h('span', { text: `Вдвоём против Фишера · код ${code.toUpperCase()}` })));
+    clear(this.joinStatus, h('span.on-dot.waiting'), h('div', null, h('b', { text: 'Подключение…' }), h('span', { text: `Партия 2 на 1 · код ${code.toUpperCase()}` })));
     try {
       await g.join(code, this.name());
     } catch (e) {
@@ -767,7 +844,7 @@ class OnlineView {
   }
 
   private renderCreate() {
-    if (this.lobbyMode === 'fischer') return this.renderCoopCreate();
+    if (this.lobbyMode === 'fischer' || this.lobbyMode === 'stream') return this.renderCoopCreate();
     const st = this.st;
     const g = this.g;
     if (g && st && st.role === 'host' && this.mode !== 'game') {
@@ -825,7 +902,7 @@ class OnlineView {
       this.joinBtn,
       this.joinErr,
       this.joinStatus,
-      h('p.on-hint', { text: '6 букв и цифр, регистр не важен. Режим партии задаёт тот, кто её создал' }),
+      h('p.on-hint', { text: '6 букв и цифр, регистр не важен. Режим партии задаёт тот, кто её создал. Предупреждение о пугающих образах увидят оба.' }),
       h(
         'ol.on-howto',
         null,
@@ -1189,7 +1266,9 @@ export function createOnlineScreen(): Screen {
   return {
     el,
     show(params?: NavParams) {
-      if (params?.online?.mode) main.setLobbyMode(params.online.mode);
+      if (params?.online?.boss) main.localBoss = params.online.boss;
+      if (params?.online?.mode) main.setLobbyMode(params.online.mode, params.online.note);
+      else if (params?.online?.note) main.showNote(params.online.note);
       void main.init().then(() => {
         const code = params?.online?.resume;
         if (code) void main.join(code, 'game');

@@ -27,6 +27,8 @@ export interface Settings {
   onlineName: string;
   onlineColor: 'w' | 'b' | 'random';
   onlineTime: TimeId;
+  /** round 6 «Стрим (хоррор)»: «Без мерцания» (undefined = not chosen yet: follows prefers-reduced-motion) */
+  horrorCalm?: boolean;
 }
 
 export type TimeId = 'none' | '10+0' | '5+3' | '3+2';
@@ -86,6 +88,7 @@ settings.onlineTime = timeSpec(settings.onlineTime).id;
 if (typeof settings.onlineName !== 'string') settings.onlineName = '';
 if (!['w', 'b', 'random'].includes(settings.onlineColor)) settings.onlineColor = 'random';
 if (!(settings.level >= 1 && settings.level <= 6)) settings.level = DEFAULT_SETTINGS.level;
+if (typeof settings.horrorCalm !== 'boolean') delete settings.horrorCalm;
 const settingsListeners = new Set<() => void>();
 
 export function updateSettings(patch: Partial<Settings>) {
@@ -192,8 +195,12 @@ export interface PlayRequest {
 export interface OnlineRequest {
   /** rejoin a saved game by code */
   resume?: string;
-  /** preselect a lobby mode card («Вдвоём против Фишера» / «Вдвоём за одним устройством») */
-  mode?: 'duel' | 'fischer' | 'local';
+  /** preselect a lobby mode card («Вдвоём против Фишера» / «Стрим (хоррор)» / «Вдвоём за одним устройством») */
+  mode?: 'duel' | 'fischer' | 'stream' | 'local';
+  /** one-device boss preselected */
+  boss?: 'fischer' | 'stream';
+  /** a short notice on top of the lobby («Аня вышла из эфира») */
+  note?: string;
 }
 /** «Вдвоём против Фишера» (screens/fischer.ts) */
 export interface FischerRequest {
@@ -202,7 +209,7 @@ export interface FischerRequest {
   /** both players just met: play the intro cutscene (the engine holder already holds the boss) */
   intro?: { game: number; host: string; guest: string; teamColor: 'w' | 'b' };
   /** a new game on one device */
-  local?: { color: 'w' | 'b' | 'random'; names: [string, string] };
+  local?: { color: 'w' | 'b' | 'random'; names: [string, string]; mode?: import('./core/coop.ts').CoopMode };
   /** rejoin a saved online coop game by code */
   resume?: string;
   /** continue the saved one-device game */
