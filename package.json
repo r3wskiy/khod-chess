@@ -11,18 +11,22 @@
     "test:engine": "node tests/engine.node.mjs",
     "build:web": "tsc && vite build --mode web",
     "preview:web": "vite preview --mode web --outDir dist-web",
-    "icons": "node scripts/make-icons.mjs"
+    "icons": "node scripts/make-icons.mjs",
+    "build:e2e": "VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=off vite build --mode web --outDir dist-web-local && VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=ws://127.0.0.1:9883/mqtt,ws://127.0.0.1:9884/mqtt vite build --mode web --outDir dist-web-relay"
   },
   "devDependencies": {
     "@fontsource/jetbrains-mono": "^5.3.1",
     "@fontsource/onest": "^5.3.2",
+    "aedes": "^1.2.0",
     "peer": "^1.0.2",
     "typescript": "~7.0.2",
     "vite": "^8.4.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "ws": "^8.23.1"
   },
   "dependencies": {
     "chess.js": "^1.4.0",
+    "mqtt": "^5.17.0",
     "peerjs": "^1.5.5"
   },
   "license": "GPL-3.0-or-later",

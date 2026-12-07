@@ -94,6 +94,24 @@ try {
     }
   });
   check(remote === 'blocked', `remote requests blocked (${remote})`);
+  // relay fallback: the public MQTT brokers are allowed by the CSP (and the request filter), nothing else is
+  const csp = await win.evaluate(async () => (await fetch(location.href)).headers.get('content-security-policy') || '');
+  const brokers = ['wss://broker.emqx.io:8084', 'wss://broker.hivemq.com:8884', 'wss://test.mosquitto.org:8081'];
+  check(brokers.every((b) => csp.includes(b)), 'CSP connect-src allows the relay brokers (wss)');
+  const otherWs = await win.evaluate(
+    () =>
+      new Promise((resolve) => {
+        try {
+          const ws = new WebSocket('wss://example.com/mqtt');
+          ws.onopen = () => resolve('open');
+          ws.onerror = () => resolve('blocked');
+          setTimeout(() => resolve('blocked'), 3000);
+        } catch {
+          resolve('blocked');
+        }
+      }),
+  );
+  check(otherWs === 'blocked', `WebSocket to a host that is not allowed is blocked (${otherWs})`);
   const fonts = await win.evaluate(() => [...document.styleSheets].some((s) => (s.href || '').includes('googleapis')));
   check(!fonts, 'no Google Fonts stylesheet (fonts are bundled)');
 

@@ -528,7 +528,7 @@ no manifest, no PeerJS code — checked by grepping the bundle).
   «не найдена» only when `hostMissing` (the server said so) — with no answer yet (very slow network) it re-checks every
   5 s up to 60 s («медленная сеть, ждём ответа»), then «связь слишком медленная или нестабильная».
 - Signalling: PeerJS cloud `0.peerjs.com:443` by default; build-time override `VITE_PEER_HOST/PORT/PATH/SECURE/KEY`
-  (`signalConfig()`). ICE: `stun:stun.l.google.com:19302`, no TURN.
+  (`signalConfig()`). ICE: 4 STUN providers (round 4, `stunServers()`, override `VITE_STUN`), no TURN.
 
 ### Desktop (`desktop/`)
 Electron 45 + electron-builder 26. `main.cjs`: privileged scheme `app://khod/` (`protocol.handle`, files from `./web`,
@@ -561,3 +561,92 @@ softprops/action-gh-release@v3; desktop version from the tag; `CSC_IDENTITY_AUTO
 - `tests/e2e/electron-smoke.mjs` (`xvfb-run -a node …`; `APP=<binary>` for a packaged build): title, isolation, engine,
   wasm MIME, remote blocked, and desktop-host ↔ browser-guest game over the local PeerServer.
 - `tests/e2e/static-server.mjs` — tiny static server with correct MIME types.
+
+## Round 4 — multi-transport: WebRTC + encrypted MQTT relay (field report «нет связи» from Russia / LTE)
+
+Problem: 0.peerjs.com may be blocked or flaky, WebRTC fails without TURN (symmetric NAT on LTE), Google STUN may be
+blocked. No account-based service allowed. The artifact build is unchanged (platform room; `dist/` contains no
+PeerJS / MQTT / relay code — checked by grep).
+
+| file | purpose |
+|---|---|
+| `src/core/room-relay.ts` | `RelayRoom implements NamedRoom` over public MQTT brokers (MQTT.js browser build, lazy chunk) |
+| `src/core/room-multi.ts` | `MultiRoomTransport` / `MultiRoom`: P2P + relay behind one `NamedRoom`, `path()`, `netStatus()` |
+| `src/core/netcheck.ts` | active probes for «Проверить соединение» (PeerJS register, STUN srflx candidate, broker echo) |
+| `src/ui/netdiag.ts` | the expandable panel (lobby + game side), lazy chunk, standalone only |
+| `src/core/transport.ts` | web/desktop → one `MultiRoomTransport` per page (relay-only when `RTCPeerConnection` is missing) |
+
+### Relay (`room-relay.ts`)
+- **Brokers** (`DEFAULT_BROKERS`, checked Dec 2026): `wss://broker.emqx.io:8084/mqtt`, `wss://broker.hivemq.com:8884/mqtt`,
+  `wss://test.mosquitto.org:8081/mqtt`. Build override `VITE_RELAY_BROKERS` (comma list, `off`). **Convergence: the page
+  connects to all brokers at once, publishes every message on every connected broker and listens on all** — two
+  players meet if they share at least one reachable broker; nothing to negotiate. Copies are dropped by the
+  sender counter `n` before signature checks. Per-broker connect timeout 7 s (shown as failed, MQTT.js keeps
+  reconnecting every 4 s).
+- **Keys**: PBKDF2-SHA-256(room name `g-<code>`, salt `khod-relay/v1 salt`, 100 000 iterations, memoized) → HKDF →
+  16-byte topic id + AES-256-GCM key. Topic per member `khod/v1/<32 hex>/m/<fingerprint>`, subscription
+  `khod/v1/<id>/m/+`. The slow KDF makes recovering the code from a topic seen on a public broker cost ~31⁶ PBKDF2 runs.
+- **Message**: MQTT payload (text) `1.` + base64url(iv ‖ AES-GCM(JSON {pub, b, sig}), AAD = topic). `b` = JSON body
+  `{v:1, room, n, ts, at, hub, p | gone}`; `sig` = ECDSA P-256 over `khod-relay/1|b` with the page's identity (the same
+  key as the P2P handshake → the same `peer` on both paths). Receiver: topic prefix + fingerprint syntax, own echo
+  skipped, payload ≤ 14 000 chars, global budget 200 msgs/s (before decryption), decrypt, parse (`parseRelayMessage`:
+  room must match, presence ≤ `MAX_PRESENCE_BYTES` re-parsed copy), `fingerprint(pub)` must equal the topic's last
+  level, `n` > last seen for that fingerprint (replays / other brokers' copies), `|now − ts|` ≤ 5 min, signature,
+  ≤ 32 members, per-member latest-wins rate limit (`PRESENCE_MIN_INTERVAL_MS`). `peer` is stamped from the verified
+  key, never read from the payload. Empty retained payloads (clears, wills) carry no authority.
+- **Retained presence** per member (late joiners / reloads get state immediately). Clean leave (also `pagehide`):
+  signed `gone` + empty retained payload. Crash: MQTT will = empty retained payload on the member topic.
+  Heartbeat: re-publish every 2 s; a member silent for 9 s is dropped. `n` = max(Date.now(), last+1) per page.
+- `hostMissing()` (guest): subscribed ≥ 3 s (retained messages arrived) and no live member with `hub: true`.
+- Status: `brokerStatus()` (`ok|fail|pending` per URL), `activeBrokers()` (hosts that carried others' messages in the
+  last 9 s), `state()`.
+
+### Selection (`room-multi.ts`)
+- Both paths start at once with one identity. `joinAs` resolves when either is up; **create** waits up to 8 s for
+  PeerJS once the relay is up (PeerJS detects code collisions → `RoomTakenError`); rejects only if both failed, text
+  `Не удалось подключиться к партии: сервер соединений PeerJS недоступен; ретрансляторы недоступны. …` (specific parts).
+  PeerJS that failed to start is retried in the background (10/20/40/60 s).
+- `presence()` → both paths with the same `at`; `peers()` = union by fingerprint, newest `updatedAt` wins (tie →
+  direct); `onPeers` fires only when the (peer, updatedAt) set, the path or `hostMissing` changed (dedupe across paths).
+  OnlineGame's absolute-state merge + seq makes any duplicate harmless anyway.
+- `connected()` = either path. `hostMissing()` = not seen on either and at least one path says «missing».
+  `path()` = `'direct'` when every other member is visible over WebRTC, else `'relay'` (null: nobody yet) →
+  `OnlineState.path` (new field; null on the platform room) → badge `.on-path[data-path]` «Связь: напрямую / через
+  ретранслятор» in the game info row.
+- Issues: with a relay, none while anything works; otherwise `Нет связи: <failed steps>. …` (`NET_MESSAGES`: PeerJS
+  unreachable / WebRTC blocked / ретрансляторы недоступны). Without a relay (`VITE_RELAY_BROKERS=off`) the P2P
+  texts and errors pass through unchanged (old behaviour; `dist-web-local` for the round-3 e2e suites).
+- `P2PRoom.netStatus()` (new): `signal` (ok / fail after a network error or the start timeout / pending), `direct`
+  (client: authed hub link / failed after ICE failure or connect timeout; hub: ≥ 1 link). `P2PRoomTransport.joinAs`
+  takes an optional `onRoom` callback so the status is visible while PeerJS is still starting.
+- STUN: `stun.l.google.com:19302`, `stun.cloudflare.com:3478`, `global.stun.twilio.com:3478`, `stun.nextcloud.com:443`
+  (4 — Chrome warns at 5+).
+
+### Diagnostics (`netdiag.ts`, «Проверить соединение»)
+Opens → runs `checkConnection()` and refreshes every second while open. Rows (`.on-diag-row[data-step][data-state]`):
+«Сервер соединений PeerJS» (доступен / недоступен — возможно, заблокирован), «Прямое соединение (WebRTC)» (live:
+установлено / не устанавливается — сеть блокирует / невозможно без сервера соединений; + STUN probe), «Ретранслятор»
+(партия идёт через <hosts> / доступен: … / недоступен: …), «Сейчас» (напрямую / через ретранслятор / нет связи).
+
+### Desktop / service worker
+- `desktop/main.cjs`: `RELAY_ORIGINS` (the three `wss://host:port` origins) added to CSP `connect-src` and the
+  `webRequest` allowlist (dev-only override `KHOD_RELAY_ORIGINS`). Keep in step with `DEFAULT_BROKERS`.
+- `web/sw.js`: returns early for non-http(s), cross-origin and `Upgrade` requests (WebSockets never reach a SW fetch
+  handler anyway) — broker and signalling traffic is never intercepted or cached.
+
+### Tests (round 4)
+- `tests/room-relay.test.ts` (11) with `tests/helpers/mock-mqtt.ts` (brokers with `+`/`#` filters, retained, wills,
+  per-page blocking, outages, publish log, raw injection): env parsing, KDF/sealing (wrong code / topic / tamper),
+  parser, real-WebCrypto pair, retained + leave + will cleanup + hostMissing, expiry, forgeries (outsider on another
+  member's topic, wrong signer, wrong key, junk, oversized payload/presence, stale ts, replay), two brokers blocked
+  differently + dedupe ×3 brokers, flood coalescing, outsider junk, all brokers down → recovery.
+- `tests/room-multi.test.ts` (10): both paths (direct + hot standby, dedupe across paths), relay-only full game to mate,
+  WebRTC blocked → fallback → back to direct, failover mid-game (no away/offline), host reload over the relay, unknown
+  code → hostMissing, nothing works → specific error, PeerJS comes back → direct, tampered retained messages, probes.
+- `tests/e2e/relay-online.mjs` (`npm run build:e2e`; local aedes brokers on 9883/9884 via `tests/e2e/mqtt-broker.mjs`,
+  local PeerServer): r1 relay-only game with reloads + diagnostics + broker log shows only hashed topics / sealed
+  payloads; r2 WebRTC blocked in the page (ICE candidates dropped) → fallback, diagnostics, one broker killed mid-game;
+  r3 direct → all RTCPeerConnections closed mid-game → relay, no «отключился» / «Нет связи».
+- `electron-smoke.mjs`: CSP lists the brokers; a WebSocket to another host is blocked.
+- Sandbox: the proxy blocks the public brokers (TLS tunnel closed for broker.emqx.io:8084, broker.hivemq.com:8884,
+  test.mosquitto.org:8081) and 0.peerjs.com (403) — the public endpoints are not tested from here.

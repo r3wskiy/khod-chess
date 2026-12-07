@@ -75,6 +75,7 @@ const aboutDlg = dialog('О программе', [
     ? [
         h('h3', { text: 'Игра по сети' }),
         h('p', null, 'PeerJS — лицензия MIT, ', link('https://github.com/peers/peerjs', 'github.com/peers/peerjs'), '. Ходы передаются напрямую между игроками (WebRTC); сервер PeerJS только помогает им найти друг друга.'),
+        h('p', null, 'MQTT.js — лицензия MIT, ', link('https://github.com/mqttjs/MQTT.js', 'github.com/mqttjs/MQTT.js'), '. Если прямое соединение не получается, ходы идут через публичные MQTT-серверы (ретрансляторы) в зашифрованном виде: без кода партии их нельзя прочитать или подделать.'),
         h('h3', { text: 'Лицензия' }),
         h('p', { text: 'Код «Хода» распространяется по лицензии GNU GPL-3.0.' }),
       ]

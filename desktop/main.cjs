@@ -3,8 +3,9 @@
  * - The app is served from the privileged custom scheme app://khod/ (secure context, correct MIME types
  *   incl. application/wasm for Stockfish, localStorage persisted per user).
  * - contextIsolation on, nodeIntegration off, sandboxed renderer, strict CSP.
- * - No remote content: every network request except the PeerJS signalling server (online play) is blocked.
- *   WebRTC data channels to other players are peer-to-peer and not HTTP requests.
+ * - No remote content: every network request except the PeerJS signalling server and the public MQTT brokers
+ *   (encrypted relay fallback for online play, src/core/room-relay.ts) is blocked. WebRTC data channels to other
+ *   players are peer-to-peer and not HTTP requests (STUN is not HTTP either).
  * - External links (licences, sources) open in the system browser.
  */
 const { app, BrowserWindow, Menu, protocol, session, shell } = require('electron');
@@ -19,6 +20,10 @@ const DEV = !app.isPackaged;
 const WEB_DIR = DEV && process.env.KHOD_WEB_DIR ? path.resolve(process.env.KHOD_WEB_DIR) : path.join(__dirname, 'web');
 const SIGNAL_ORIGINS = ['https://0.peerjs.com', 'wss://0.peerjs.com'];
 if (DEV && process.env.KHOD_SIGNAL_ORIGINS) SIGNAL_ORIGINS.push(...process.env.KHOD_SIGNAL_ORIGINS.split(/[\s,]+/).filter(Boolean));
+// relay brokers — keep in step with DEFAULT_BROKERS in src/core/room-relay.ts (secure WebSockets only)
+const RELAY_ORIGINS = ['wss://broker.emqx.io:8084', 'wss://broker.hivemq.com:8884', 'wss://test.mosquitto.org:8081'];
+if (DEV && process.env.KHOD_RELAY_ORIGINS) RELAY_ORIGINS.push(...process.env.KHOD_RELAY_ORIGINS.split(/[\s,]+/).filter(Boolean));
+const NET_ORIGINS = [...SIGNAL_ORIGINS, ...RELAY_ORIGINS];
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -43,7 +48,7 @@ const CSP = [
   "img-src 'self' data: blob:",
   "font-src 'self'",
   "media-src 'self' data: blob:",
-  `connect-src 'self' ${SIGNAL_ORIGINS.join(' ')}`,
+  `connect-src 'self' ${NET_ORIGINS.join(' ')}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'none'",
@@ -76,7 +81,7 @@ function serve(request) {
 
 function allowedRequest(url) {
   if (url.startsWith(ORIGIN + '/') || url.startsWith('devtools:') || url.startsWith('data:') || url.startsWith('blob:')) return true;
-  return SIGNAL_ORIGINS.some((o) => url.startsWith(o + '/') || url === o);
+  return NET_ORIGINS.some((o) => url.startsWith(o + '/') || url === o);
 }
 
 function createWindow() {

@@ -51,6 +51,8 @@ export interface NamedRoom {
    * not registered); false while it is reachable or the answer is still pending (slow network).
    */
   hostMissing?(): boolean;
+  /** optional (standalone multi-transport): how the other members are reached — 'direct' (WebRTC) or 'relay' */
+  path?(): 'direct' | 'relay' | null;
 }
 /** The `room` capability (window.claude.use('room')) or the in-memory fake (room-fake.ts). */
 export interface RoomTransport {
@@ -541,6 +543,8 @@ export interface OnlineState {
   /** P2P: the signalling server says the host is not registered (true) / not known to be missing (false);
    *  null when the transport cannot tell (the platform room) */
   hostMissing: boolean | null;
+  /** standalone build: path to the other members ('direct' WebRTC / 'relay' MQTT); null = unknown / platform room */
+  path: 'direct' | 'relay' | null;
 }
 
 export interface OnlineMoveEvent {
@@ -1059,6 +1063,7 @@ export class OnlineGame extends Emitter<OnlineEvents> {
       connected: this.connectedFlag,
       issue: this.issue,
       hostMissing: this.room?.hostMissing ? safe(() => this.room!.hostMissing!() === true, false) : null,
+      path: this.room?.path ? safe(() => this.room!.path!() ?? null, null) : null,
     };
   }
 

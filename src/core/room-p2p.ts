@@ -55,7 +55,17 @@ export interface SignalConfig {
   key?: string;
 }
 
-export const STUN_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+/**
+ * Several STUN providers, so blocking one of them does not matter (Chrome warns about 5+ entries: 4 here).
+ * Override at build time with VITE_STUN (comma separated `stun:` URLs).
+ */
+export const DEFAULT_STUN = ['stun:stun.l.google.com:19302', 'stun:stun.cloudflare.com:3478', 'stun:global.stun.twilio.com:3478', 'stun:stun.nextcloud.com:443'];
+export function stunServers(env: Record<string, string | undefined> = viteEnv()): { urls: string }[] {
+  const v = env.VITE_STUN?.trim();
+  const list = v ? v.split(/[\s,]+/).filter((u) => /^stuns?:/.test(u)) : DEFAULT_STUN;
+  return list.slice(0, 4).map((urls) => ({ urls }));
+}
+export const STUN_SERVERS = stunServers();
 
 /** Signalling server: the free PeerJS cloud unless overridden at build time (VITE_PEER_HOST/PORT/PATH/SECURE). */
 export function signalConfig(env: Record<string, string | undefined> = viteEnv()): SignalConfig {
@@ -83,6 +93,9 @@ export function peerJsFactory(cfg: SignalConfig = signalConfig()): PeerFactory {
 }
 
 // ------------------------------------------------------------------ identity
+
+/** one step of the connection, for diagnostics */
+export type StepState = 'ok' | 'fail' | 'pending' | 'off';
 
 export interface Identity {
   /** public key, base64url (SPKI) */
@@ -256,10 +269,11 @@ export class P2PRoomTransport implements RoomTransport {
     return this.joinAs(name, {});
   }
 
-  async joinAs(name: string, jo: JoinOptions): Promise<NamedRoom> {
+  async joinAs(name: string, jo: JoinOptions, onRoom?: (room: P2PRoom) => void): Promise<NamedRoom> {
     if (!ROOM_RE.test(name)) throw new Error('invalid room name');
     const me = await this.identity();
     const room = new P2PRoom(this, name, me, !!jo.hub);
+    onRoom?.(room); // (multi-transport: status while signalling is still being reached)
     await room.start(!!jo.create);
     return room;
   }
@@ -287,7 +301,7 @@ interface Member {
   at: number;
 }
 
-class P2PRoom implements NamedRoom {
+export class P2PRoom implements NamedRoom {
   private t: P2PRoomTransport;
   readonly name: string;
   private me: Identity;
@@ -318,6 +332,9 @@ class P2PRoom implements NamedRoom {
   private signalOk = false;
   /** client: the signalling server answered that the hub is not registered (the host left / not there yet) */
   private hubAbsent = false;
+  /** diagnostics: the signalling server could not be reached / the direct link failed to open */
+  private signalFailed = false;
+  private directFailed = false;
   private unload = () => this.leave();
 
   constructor(t: P2PRoomTransport, name: string, me: Identity, isHub: boolean) {
@@ -336,10 +353,11 @@ class P2PRoom implements NamedRoom {
 
   // ---------------------------------------------------------------- NamedRoom
 
-  presence(patch: Record<string, unknown>) {
+  /** `at`: change time (the multi-transport passes one value to both paths, so copies compare equal) */
+  presence(patch: Record<string, unknown>, at = Date.now()) {
     if (this.gone) return;
     this.own = { ...(this.own ?? {}), ...JSON.parse(JSON.stringify(patch)) };
-    this.ownAt = Date.now();
+    this.ownAt = at;
     if (this.isHub) for (const l of this.links.values()) this.send(l, { t: 'own', presence: this.own, at: this.ownAt });
     else if (this.hubLink?.fp) this.send(this.hubLink, { t: 'p', presence: this.own, at: this.ownAt });
   }
@@ -371,6 +389,14 @@ class P2PRoom implements NamedRoom {
   /** client: the signalling server said the host is not there (false: linked, or no answer yet) */
   hostMissing() {
     return !this.isHub && this.hubAbsent && !this.hubLink?.fp;
+  }
+  /** diagnostics: signalling server and direct (WebRTC) link */
+  netStatus(): { signal: StepState; direct: StepState } {
+    const signal: StepState = this.signalOk ? 'ok' : this.signalFailed ? 'fail' : 'pending';
+    let direct: StepState;
+    if (this.isHub) direct = this.links.size ? 'ok' : 'pending';
+    else direct = this.hubLink?.fp ? 'ok' : this.directFailed ? 'fail' : 'pending';
+    return { signal, direct };
   }
   leave() {
     if (this.gone) return;
@@ -408,7 +434,10 @@ class P2PRoom implements NamedRoom {
           reject(err);
         } else resolve();
       };
-      const timer = setTimeout(() => done(new Error(P2P_MESSAGES.signalFail)), this.t.opts.signalTimeoutMs);
+      const timer = setTimeout(() => {
+        this.signalFailed = true;
+        done(new Error(P2P_MESSAGES.signalFail));
+      }, this.t.opts.signalTimeoutMs);
       this.openPeer({
         onOpen: () => done(),
         onTaken: () => {
@@ -444,6 +473,7 @@ class P2PRoom implements NamedRoom {
       if (this.peer !== peer || this.gone) return;
       opened = true;
       this.signalOk = true;
+      this.signalFailed = false;
       this.attempt = 0;
       if (this.issue === P2P_MESSAGES.signal || this.issue === P2P_MESSAGES.hostWait) this.setIssue(null);
       if (this.isHub) this.setConnected(true);
@@ -516,6 +546,7 @@ class P2PRoom implements NamedRoom {
       }
       if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed' || type === 'disconnected') {
         this.signalOk = false;
+        this.signalFailed = true;
         this.hubAbsent = false;
         if (!opened) {
           this.setIssue(P2P_MESSAGES.signal);
@@ -615,6 +646,7 @@ class P2PRoom implements NamedRoom {
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.connectTimer = null;
     this.closeLink(link, true);
+    if (blocked) this.directFailed = true;
     if (blocked && this.signalOk) this.setIssue(P2P_MESSAGES.blocked);
     if (this.view.size) {
       this.view.clear();
@@ -729,6 +761,7 @@ class P2PRoom implements NamedRoom {
     this.connectTimer = null;
     this.attempt = 0;
     this.hubAbsent = false;
+    this.directFailed = false;
     if (this.issue === P2P_MESSAGES.blocked) this.setIssue(null);
     if (this.own) this.send(link, { t: 'p', presence: this.own, at: this.ownAt });
     this.refreshConnected();

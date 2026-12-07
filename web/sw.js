@@ -69,7 +69,11 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return; // signalling etc. go straight to the network
+  // never touched: other origins (PeerJS signalling, MQTT brokers of the relay) and anything that is not plain
+  // http(s). WebSocket connections (ws:/wss:) never reach a service worker's fetch handler anyway.
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
+  if (url.origin !== self.location.origin) return;
+  if (req.headers.get('upgrade')) return;
   if (req.mode === 'navigate') {
     event.respondWith(
       (async () => {

@@ -481,6 +481,21 @@ input[type='range'] { accent-color: var(--accent); min-height: 0; padding: 0; bo
 .on-info { display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; font-size: var(--fs-sm); color: var(--text-2); }
 .on-chip { min-height: 30px; min-width: 0; padding: 0 8px; font: 600 13px/1 var(--font-mono); color: var(--text-2); background: var(--surface-2); border: 0; border-radius: 6px; letter-spacing: .08em; }
 .on-leave { min-height: 36px; color: var(--text-2); }
+.on-path { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: var(--r-pill); background: var(--surface-2); font-size: var(--fs-xs); color: var(--text-2); }
+.on-path::before { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--online); }
+.on-path.relay::before { background: var(--waiting); }
+.on-diag { padding: 0; margin-top: var(--s4); }
+.on-side .on-diag { margin-top: 0; }
+.on-diag > summary { cursor: pointer; padding: var(--s3) var(--s4); font-weight: 600; font-size: var(--fs-sm); list-style-position: inside; }
+.on-diag-body { display: flex; flex-direction: column; gap: var(--s2); padding: 0 var(--s4) var(--s4); font-size: var(--fs-sm); }
+.on-diag-body > p { margin: var(--s1) 0 0; }
+.on-diag-body > button { align-self: flex-start; min-height: 36px; }
+.on-diag-row { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: var(--s3); align-items: baseline; }
+.on-diag-row > b { font-weight: 500; }
+.on-diag-tx { grid-column: 2; color: var(--text-2); }
+.on-diag-st { grid-row: span 2; font: 600 12px/20px var(--font-mono); text-align: center; border-radius: 6px; background: var(--surface-2); color: var(--text-2); }
+.on-diag-st.ok { background: color-mix(in oklab, var(--online) 22%, transparent); color: var(--text); }
+.on-diag-st.fail { background: color-mix(in oklab, var(--danger) 18%, transparent); color: var(--danger); }
 .on-strip { gap: var(--s2); }
 .on-strip .av { width: 32px; height: 32px; font-size: 14px; }
 .on-strip .on-nm { display: flex; align-items: baseline; gap: var(--s2); }

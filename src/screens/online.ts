@@ -13,7 +13,7 @@ import {
   type RoomTransport,
   type TimeControl,
 } from '../core/online.ts';
-import { onlineTransport, ONLINE_UNSUPPORTED_BROWSER } from '../core/transport.ts';
+import { onlineTransport, ONLINE_UNSUPPORTED_BROWSER, standaloneTransport } from '../core/transport.ts';
 import { STANDALONE } from '../target.ts';
 import { BroadcastRoomTransport } from '../core/room-broadcast.ts';
 import { FakeRoomHub } from '../core/room-fake.ts';
@@ -97,6 +97,9 @@ class OnlineView {
   private superseded = false;
   private rematchDismissed = -1;
   private savedIds = new Map<string, string>();
+  /** «Проверить соединение» panels (standalone build, lazily loaded) */
+  private diagLobby: HTMLElement | null = null;
+  private diagGame: HTMLElement | null = null;
 
   // lobby DOM
   private lobby = h('div.on-lobby');
@@ -171,6 +174,14 @@ class OnlineView {
     this.gameEl = h('div.app.on-game', { hidden: true }, this.col.el, side);
     this.el = h('div.on-view', null, opts.label ? h('div.on-demo-label', { text: opts.label }) : null, this.lobby, this.gameEl);
     this.renderLobby();
+    if (__KHOD_STANDALONE__ && !opts.label) {
+      void import('../ui/netdiag.ts').then(({ NetDiag }) => {
+        this.diagLobby = new NetDiag(standaloneTransport).el;
+        this.diagGame = new NetDiag(standaloneTransport).el;
+        side.append(this.diagGame);
+        if (this.lobby.contains(this.createPanel)) this.lobby.append(this.diagLobby);
+      });
+    }
   }
 
   // ------------------------------------------------------------ lifecycle
@@ -440,6 +451,7 @@ class OnlineView {
         this.lobby,
         h('label.on-namerow', null, h('span', { text: 'Ваше имя' }), this.nameIn),
         h('div.on-panels', null, this.createPanel, this.joinPanel),
+        this.diagLobby,
       );
     }
   }
@@ -677,7 +689,7 @@ class OnlineView {
       this.resignBtn.disabled = st.moves.length < 1;
       this.actions.append(this.drawBtn, this.resignBtn);
     }
-    const infoSig = `${st.code}|${st.spectators}`;
+    const infoSig = `${st.code}|${st.spectators}|${st.path}`;
     if (infoSig === this.infoSig) return;
     this.infoSig = infoSig;
     const chip = h('button.on-chip', { type: 'button', title: 'Скопировать код', text: st.code.toUpperCase() });
@@ -690,6 +702,14 @@ class OnlineView {
       this.info,
       h('span.on-codeinfo', null, 'Код партии ', chip),
       st.spectators > 0 ? h('span.on-spect', { text: `${st.spectators} ${plural(st.spectators, 'зритель', 'зрителя', 'зрителей')}` }) : null,
+      st.path
+        ? h('span', {
+            class: `on-path ${st.path}`,
+            'data-path': st.path,
+            title: st.path === 'direct' ? 'Прямое соединение (WebRTC)' : 'Прямое соединение не установилось: ходы идут через ретранслятор в зашифрованном виде',
+            text: st.path === 'direct' ? 'Связь: напрямую' : 'Связь: через ретранслятор',
+          })
+        : null,
       h('span.sp'),
       this.leaveBtn,
     );
