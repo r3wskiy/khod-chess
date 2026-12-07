@@ -22,9 +22,13 @@ jobs:
             target: --win nsis
           - os: macos-latest
             target: --mac dmg
+            optional: true
           - os: ubuntu-latest
             target: --linux AppImage
     runs-on: ${{ matrix.os }}
+    # macOS runners are often short on capacity: a missing dmg must not hold back the Windows/Linux release
+    continue-on-error: ${{ matrix.optional == true }}
+    timeout-minutes: 60
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
     steps:
@@ -60,7 +64,7 @@ jobs:
 
   release:
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release'
+    if: ${{ !cancelled() && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/release') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # only this job publishes the release
