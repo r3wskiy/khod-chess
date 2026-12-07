@@ -46,6 +46,11 @@ export interface NamedRoom {
   leave(): void;
   /** optional (P2P transport): transport problems in Russian, null when resolved */
   onIssue?(fn: (msg: string | null) => void): (() => void) | void;
+  /**
+   * optional (P2P transport): true when the network answered that the game's host is not there (its address is
+   * not registered); false while it is reachable or the answer is still pending (slow network).
+   */
+  hostMissing?(): boolean;
 }
 /** The `room` capability (window.claude.use('room')) or the in-memory fake (room-fake.ts). */
 export interface RoomTransport {
@@ -533,6 +538,9 @@ export interface OnlineState {
   connected: boolean;
   /** transport problem to show (P2P: blocked network, no signalling), or null */
   issue: string | null;
+  /** P2P: the signalling server says the host is not registered (true) / not known to be missing (false);
+   *  null when the transport cannot tell (the platform room) */
+  hostMissing: boolean | null;
 }
 
 export interface OnlineMoveEvent {
@@ -1050,6 +1058,7 @@ export class OnlineGame extends Emitter<OnlineEvents> {
       spectators: this.spectators,
       connected: this.connectedFlag,
       issue: this.issue,
+      hostMissing: this.room?.hostMissing ? safe(() => this.room!.hostMissing!() === true, false) : null,
     };
   }
 

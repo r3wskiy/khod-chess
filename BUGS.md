@@ -389,6 +389,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   *second* online visit caches it (that is why `p2p-online.mjs`, which reloads before going offline, passes).
   Screenshot `tester-round3/web-BUG-023-offline-engine-unavailable.png`.
 - **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-023 …»)
+- **Status: Fixed** — `web/sw.js`: the engine (worker, loader, 7 MB wasm) has its own cache `khod-engine-<hash of the engine files>`, filled on **install** (and re-checked on activate; the fetch handler also stores engine files there), so the SW is only active once the engine is offline-ready; `src/pwa.ts` registers the SW at once instead of on `load`. The engine cache survives app deploys and is replaced when the engine files change.
 
 ### BUG-024 · minor · Opening any non-HTML file of the site replaces the offline start page
 - **Steps:** visit the site (SW active), then open `/khod-chess/manifest.webmanifest` (or an icon, `sw.js`,
@@ -398,6 +399,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   response under the shell key `./` (`c.put(scopeUrl('./'), res.clone())`) without checking that it is the app's HTML.
   Screenshot `tester-round3/web-BUG-024-offline-shell-is-manifest.png`.
 - **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-024 …»)
+- **Status: Fixed** — the navigation handler stores a response as the offline shell only if it is the app's start page (scope root or `index.html`), `200`, same-origin and `text/html`; any other navigation in scope is passed through untouched.
 
 ### BUG-025 · minor · Runtime cache is never pruned: every deploy leaves old hashed assets behind forever
 - **Steps:** visit build A; deploy B; reload (new assets are fetched through the old SW into `khod-runtime-v1`); close
@@ -409,6 +411,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   comment is missing). A wasm cached once is served cache-first forever, even if a later build ships a different file
   under the same name next to a new loader.
 - **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-025 …»)
+- **Status: Fixed** — runtime cache is versioned (`khod-runtime-<version>`); on activate every `khod-*` cache that is not the new version's shell/engine/runtime is deleted (old shells, old runtimes incl. hashed assets fetched through the old SW, old engine caches). A changed engine file under the same name gets a new engine cache.
 
 ### BUG-026 · major · Host leaves for good: the guest sees «Нет связи — Переподключение…» forever and can never win on time
 - **Steps:** host creates a 3+2 game, guest joins, 1.e4 e5 (host to move); the host closes the tab for good. Wait 30 s;
@@ -420,6 +423,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   flag while `connectedFlag` is true, so the game never ends: the guest is stuck with an unfinished game forever.
   Screenshots `tester-round3/p2p-BUG-026-guest-after-host-left.png`, `p2p-BUG-026-no-win-on-time.png`.
 - **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g3, «BUG-026 …»)
+- **Status: Fixed** — `room-p2p.ts` client: a `peer-unavailable` answer from the signalling server sets `hubAbsent` (the server answered = own network fine, the host is not registered). `connected()` = linked to the hub **or** (signalling ok and host absent), so OnlineGame shows «Соперник отключился · Ждём переподключения…», keeps the absent host's clock running and claims on time by the existing rules (CLAIM_GRACE_AWAY) → «Победа — время истекло». Own network loss (signalling down / no answer) still shows «Нет связи». New `NamedRoom.hostMissing?()` / `OnlineState.hostMissing`.
 
 ### BUG-027 · major · One member can cut every other player/spectator off the hub with a single 16 KB presence
 - **Steps:** any peer with the code joins (completes the handshake with its own key — any spectator can) and sends
@@ -432,6 +436,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   Переподключение…» until the attacker leaves. (Cyrillic text is 2 bytes/char in UTF-8 — the limit is in chars, the MTU in
   bytes.) Screenshot `tester-round3/p2p-BUG-027-guest-cut-off.png`.
 - **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-027 …»)
+- **Status: Fixed** — presences are capped at `MAX_PRESENCE_BYTES = 8192` UTF-8 bytes (was 16 384 chars) in `parseWire` for `p`, `own` and `rel`; the accepted presence is a fresh copy re-parsed from its own serialization, and only that is stored/relayed. `send()` never hands PeerJS a message > 16 000 bytes, and a `message-too-big` error no longer closes the link.
 
 ### BUG-028 · minor · Unauthenticated links are never dropped if they send `hb`; 32 of them lock everyone else out
 - **Steps:** a raw PeerJS client opens data connections to `khod-<code>` and never sends `hi`, only `{t:'hb'}` every 2 s;
@@ -443,6 +448,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   new spectator gets «Не удалось соединиться: возможно, сеть блокирует прямые соединения…» (wrong: the network is fine).
   A player whose link drops must race the attacker for a freed slot. Screenshot `tester-round3/p2p-BUG-028-locked-out.png`.
 - **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-028 …»)
+- **Status: Fixed** — pending links have a deadline from their creation (`born`), not from the last received message; the member cap counts authenticated members only; handshakes have their own budget (≤ 2 per remote PeerJS id, ≤ 8 in total; the oldest gives way).
 
 ### BUG-029 · minor · No rate limit on presence: one member's flood delays everyone's moves by ~8 s
 - **Steps:** an authenticated member sends 3000 small `p` messages in a burst; the guest then moves.
@@ -451,6 +457,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
 - **Actual:** the host gets the move after 7.5–8.3 s: every `p` runs `firePeers()` (a full OnlineGame sync) and is relayed
   to every other member (amplification ×N). Spectators lag the same way.
 - **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-029 …»)
+- **Status: Fixed** — hub: per connection latest-wins presence with at most one applied/relayed update per 50 ms (`PRESENCE_MIN_INTERVAL_MS`, ≤ 20/s); the first update after a quiet period is applied at once (no added move latency).
 
 ### BUG-030 · trivial · A JSON `null` from any peer throws an uncaught TypeError in the host page
 - **Steps:** before any handshake, a raw client sends `null` (also works with other junk) on a JSON data connection to the hub.
@@ -461,6 +468,7 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   `JSON.parse`, or rejecting connections whose `serialization` is not the expected one — a peer may also pick
   `binary`, which the hub accepts today).
 - **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-030 …»)
+- **Status: Fixed** — `hardenConn()` wraps the PeerJS DataConnection's `_handleDataMessage` (json, binary and raw serialisations) so a message PeerJS cannot parse (`null`, junk, bad chunks) is dropped instead of throwing in its listener.
 
 ## Round 3 — checked and passing
 
@@ -483,7 +491,10 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   time; «Slow 3G» signalling + 250 ± 100 ms data-channel latency: join in ~11.6 s, 12 plies, no false «отключился»; code
   collision → a fresh code, no error. Existing `p2p-online.mjs` (spectator, both reloads, mate, history, wrong code,
   offline after a reload) passes. Note: at ~1.2 s one-way latency the join takes > 15 s and shows «Партия с таким кодом
-  не найдена» although the game exists (the 15 s timer) — extreme network, not filed.
+  не найдена» although the game exists (the 15 s timer) — extreme network, not filed. *(Programmer: addressed — the join
+  timer only says «не найдена» when the signalling server answered `peer-unavailable`; with no answer yet it keeps waiting
+  up to 60 s («медленная сеть, ждём ответа»), then says the connection is too slow. Checked with `LAT='[1800,100]'
+  ONLY=g5`: joined after 16.1 s.)*
 - **Artifact build** `dist/`: one JS chunk, no PeerJS/WebRTC, no SW/manifest, platform `room` path; all round-1/2 e2e
   scripts pass on it (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied,
   tester-r2-board, tester-r2-menu, tester-r2-online, visual); vitest 288/288.
@@ -503,4 +514,5 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   `--publish never` (no GH_TOKEN needed; the release step uses the default `github.token` with `contents: write`).
   Simulated in a clean clone: `npm ci` → vitest → `build:web` gives a byte-identical `dist-web/`; `npm version 1.2.3` in
   desktop keeps `npm ci` working; `electron-builder --linux AppImage --publish never` with CI tag env → `Khod-1.2.3-linux-x86_64.AppImage`.
-  Nit: the release `build` job inherits `contents: write` (only the `release` job needs it).
+  Nit: the release `build` job inherits `contents: write` (only the `release` job needs it). *(Programmer: fixed —
+  workflow default `contents: read`, `contents: write` only on the `release` job.)*

@@ -3,7 +3,9 @@ import { OnlineGame, roomName } from '../src/core/online.ts';
 import {
   P2PRoomTransport,
   P2P_MESSAGES,
+  MAX_PRESENCE_BYTES,
   fingerprint,
+  hardenConn,
   hubPeerId,
   parseWire,
   signalConfig,
@@ -354,6 +356,85 @@ async function pairOnlyHost() {
   await pc;
   return { A };
 }
+
+describe('room-p2p: round 3 hardening', () => {
+  it('BUG-027: presence capped in UTF-8 bytes, returned as a fresh copy', () => {
+    const cyr = 'ж'.repeat(Math.ceil(MAX_PRESENCE_BYTES / 2)); // ≤ limit in chars, > limit in bytes
+    expect(parseWire({ t: 'p', presence: { s: cyr }, at: 1 })).toBeNull();
+    expect(parseWire({ t: 'rel', peer: 'kAAAAAAAAAAAAAAAAAAAAAA', presence: { s: cyr }, at: 1 })).toBeNull();
+    const inner = { a: [1, 2] };
+    const m = parseWire({ t: 'p', presence: { inner }, at: 1 }) as { presence: { inner: unknown } };
+    expect(m.presence).toEqual({ inner });
+    expect(m.presence.inner).not.toBe(inner);
+  });
+
+  it('BUG-030: a message PeerJS cannot parse is dropped, not thrown', () => {
+    const conn = { peer: 'x', open: true, on() {}, send() {}, close() {}, _handleDataMessage(e: { data: unknown }) { return (e.data as Record<string, unknown>)['__peerData']; } };
+    hardenConn(conn);
+    expect(() => conn._handleDataMessage({ data: null })).not.toThrow();
+  });
+
+  it('BUG-028: half-open links are closed by their creation time even if they send hb; per-peer cap', async () => {
+    const th = transport();
+    const h = await J(th, 'g-pend1', { hub: true, create: true });
+    h.presence({ n: 'h' });
+    const raw = net.factory('khod-pend1-evil') as MockPeer;
+    await settle(50);
+    const conns = [0, 1, 2, 3].map(() => raw.connect('khod-pend1') as MockConn);
+    await settle(100);
+    expect(conns.filter((c) => !c.closed)).toHaveLength(2); // the two oldest gave way
+    const keep = setInterval(() => conns.forEach((c) => c.open && c.send({ t: 'hb' })), 500);
+    await settle(5000 + 2500); // connectTimeoutMs = 5000 + one heartbeat
+    clearInterval(keep);
+    expect(conns.every((c) => c.closed)).toBe(true);
+    // a real member still gets in
+    const tg = transport();
+    const g = await J(tg, 'g-pend1', {});
+    await until(() => g.connected() && g.peers().length === 2);
+  });
+
+  it('BUG-029: a presence flood is coalesced (latest wins) and relayed at a bounded rate', async () => {
+    const th = transport(), tg = transport(), te = transport();
+    const h = await J(th, 'g-flood1', { hub: true, create: true });
+    const g = await J(tg, 'g-flood1', {});
+    const e = await J(te, 'g-flood1', {});
+    h.presence({ n: 'h' });
+    g.presence({ n: 'g' });
+    e.presence({ n: 0 });
+    await settle(500);
+    const fe = (await te.identity()).fp;
+    const hubPeer = net.peer('khod-flood1')!;
+    const before = hubPeer.conns.reduce((n, c) => n + c.sent.filter((m) => (m as { t: string }).t === 'rel').length, 0);
+    for (let k = 1; k <= 500; k++) e.presence({ n: k });
+    await settle(1000);
+    const relayed = hubPeer.conns.reduce((n, c) => n + c.sent.filter((m) => (m as { t: string }).t === 'rel').length, 0) - before;
+    expect(relayed).toBeLessThan(10);
+    expect(h.peers().find((p) => p.peer === fe)?.presence).toEqual({ n: 500 });
+    expect(g.peers().find((p) => p.peer === fe)?.presence).toEqual({ n: 500 });
+  });
+
+  it('BUG-026: host gone for good → guest stays connected, hostMissing, and wins on time', async () => {
+    const A = player();
+    const B = player();
+    const pc = A.g.create({ name: 'Аня', color: 'w', timeControl: { base: 60_000, inc: 0 } });
+    await settle(50);
+    const code = await pc;
+    const pj = B.g.join(code, 'Борис');
+    await settle(50);
+    await pj;
+    await until(() => A.g.getState().opponentPresent && B.g.getState().opponentPresent);
+    await play(A, B, 'e2e4');
+    await play(A, B, 'e7e5');
+    await until(() => A.g.isMyTurn());
+    A.g.leave(); // the host closes the tab
+    await until(() => B.g.getState().status === 'opponent-away', 30000);
+    expect(B.g.getState().connected).toBe(true);
+    expect(B.g.getState().hostMissing).toBe(true);
+    await until(() => B.g.getState().result !== null, 120_000, 500);
+    expect(B.g.getState().result).toMatchObject({ reason: expect.stringMatching(/time|flag|врем/i) });
+    expect(B.g.getState().status).toBe('over');
+  });
+});
 
 /** the guest's PeerJS id in the forge test: the first client peer registered in that room */
 function tgPeerId(_t: P2PRoomTransport): string {

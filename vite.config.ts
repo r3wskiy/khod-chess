@@ -23,8 +23,8 @@ export default defineConfig(({ mode }) => {
 });
 
 const WEB_DIR = 'web';
-/** engine files precached with the shell (the 7 MB wasm is cached on first use instead) */
-const ENGINE_SHELL = ['engine/engine-worker.js', 'engine/stockfish-18-lite-single.js'];
+/** engine files: their own SW cache, named by a hash of their contents (kept across deploys of the app) */
+const ENGINE_FILES = ['engine/engine-worker.js', 'engine/stockfish-18-lite-single.js', 'engine/stockfish-18-lite-single.wasm'];
 
 function webApp(): Plugin {
   return {
@@ -45,9 +45,15 @@ function webApp(): Plugin {
       }
       // all woff2 subsets (~340 KB) are precached so the app looks the same offline; the .woff fallbacks are not
       const built = Object.keys(bundle).filter((f) => !/\.(map|woff|ttf)$/.test(f));
-      const files = ['./', ...new Set([...built, ...statics, ...ENGINE_SHELL, 'favicon.svg'])].filter((f) => f !== 'index.html');
+      const files = ['./', ...new Set([...built, ...statics, 'favicon.svg'])].filter((f) => f !== 'index.html');
       const version = createHash('sha256').update(files.join('\n')).update(readFileSync(join(WEB_DIR, 'sw.js'))).digest('hex').slice(0, 12);
-      const sw = readFileSync(join(WEB_DIR, 'sw.js'), 'utf8').replace('__VERSION__', version).replace('__PRECACHE__', JSON.stringify(files, null, 1));
+      const engineHash = createHash('sha256');
+      for (const f of ENGINE_FILES) engineHash.update(f).update(readFileSync(join('public', f)));
+      const sw = readFileSync(join(WEB_DIR, 'sw.js'), 'utf8')
+        .replace('__VERSION__', version)
+        .replace('__ENGINE_VERSION__', engineHash.digest('hex').slice(0, 12))
+        .replace('__PRECACHE__', JSON.stringify(files, null, 1))
+        .replace('__ENGINE_FILES__', JSON.stringify(ENGINE_FILES));
       this.emitFile({ type: 'asset', fileName: 'sw.js', source: sw });
     },
   };

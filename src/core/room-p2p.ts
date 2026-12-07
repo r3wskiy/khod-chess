@@ -162,8 +162,22 @@ type Wire =
   | { t: 'rel'; peer: string; presence: unknown; at: number }
   | { t: 'gone'; peer: string };
 
-export const MAX_MESSAGE_CHARS = 16_384;
+/**
+ * Largest presence accepted or relayed, in UTF-8 bytes of its JSON. OnlineGame's worst case is ≤ 4096 bytes;
+ * PeerJS's JSON channel refuses any message ≥ 16 300 bytes (`chunkedMTU`), so a relayed presence (+ the `rel`
+ * envelope) always fits with a wide margin (BUG-027).
+ */
+export const MAX_PRESENCE_BYTES = 8192;
+/** nothing larger is ever handed to a connection (PeerJS JSON limit 16 300 bytes) */
+const MAX_SEND_BYTES = 16_000;
+/** authenticated members (the hub's own document not counted) */
 const MAX_MEMBERS = 32;
+/** links still in the handshake: in total, and per remote PeerJS id (BUG-028) */
+const MAX_PENDING = 8;
+const MAX_PENDING_PER_PEER = 2;
+/** per connection at most one presence per this interval is processed and relayed; newer ones replace older (BUG-029) */
+export const PRESENCE_MIN_INTERVAL_MS = 50;
+const utf8 = new TextEncoder();
 
 export const P2P_MESSAGES = {
   blocked: 'Не удалось соединиться: возможно, сеть блокирует прямые соединения. Попробуйте другую сеть или мобильный интернет.',
@@ -258,8 +272,14 @@ interface Link {
   pub: string | null;
   myCh: string;
   lastRx: number;
+  /** creation time: the handshake deadline counts from here, whatever the link sends (BUG-028) */
+  born: number;
   queue: Promise<void>;
   closed: boolean;
+  /** hub: latest presence from this member waiting for its slot (latest wins) */
+  nextP: Member | null;
+  pTimer: ReturnType<typeof setTimeout> | null;
+  lastPAt: number;
 }
 
 interface Member {
@@ -296,6 +316,8 @@ class P2PRoom implements NamedRoom {
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private beat: ReturnType<typeof setInterval>;
   private signalOk = false;
+  /** client: the signalling server answered that the hub is not registered (the host left / not there yet) */
+  private hubAbsent = false;
   private unload = () => this.leave();
 
   constructor(t: P2PRoomTransport, name: string, me: Identity, isHub: boolean) {
@@ -345,6 +367,10 @@ class P2PRoom implements NamedRoom {
   }
   currentIssue() {
     return this.issue;
+  }
+  /** client: the signalling server said the host is not there (false: linked, or no answer yet) */
+  hostMissing() {
+    return !this.isHub && this.hubAbsent && !this.hubLink?.fp;
   }
   leave() {
     if (this.gone) return;
@@ -427,12 +453,18 @@ class P2PRoom implements NamedRoom {
     });
     peer.on('connection', (conn) => {
       if (this.peer !== peer || this.gone) return conn.close();
-      if (!this.isHub || this.links.size + this.pending.size >= MAX_MEMBERS) return conn.close();
+      if (!this.isHub || this.links.size >= MAX_MEMBERS) return conn.close();
+      // handshakes in progress have their own small budget: per remote id and in total the oldest one gives way,
+      // so a peer holding many half-open links cannot lock members out (BUG-028)
+      const same = [...this.pending].filter((l) => l.conn.peer === conn.peer);
+      if (same.length >= MAX_PENDING_PER_PEER) this.closeLink(same[0], true);
+      if (this.pending.size >= MAX_PENDING) this.closeLink([...this.pending][0], true);
       this.adopt(conn);
     });
     peer.on('disconnected', () => {
       if (this.peer !== peer || this.gone) return;
       this.signalOk = false;
+      this.hubAbsent = false;
       // signalling lost; open data connections keep working — re-register in the background
       this.schedule(() => {
         if (this.peer === peer && !peer.destroyed && peer.disconnected) {
@@ -449,6 +481,7 @@ class P2PRoom implements NamedRoom {
       if (this.peer !== peer || this.gone) return;
       this.peer = null;
       this.signalOk = false;
+      this.hubAbsent = false;
       this.refreshConnected();
       this.retryPeer();
     });
@@ -456,8 +489,14 @@ class P2PRoom implements NamedRoom {
       if (this.peer !== peer || this.gone) return;
       const type = err?.type ?? '';
       if (type === 'peer-unavailable') {
-        // the hub is not registered (host offline / reloading / wrong code)
+        // the hub is not registered (host left / reloading / wrong code). The signalling server answered, so our
+        // own network is fine: the game sees «соперник отключился» (and may claim on time), not «нет связи» (BUG-026)
+        if (!this.isHub) {
+          this.signalOk = true;
+          this.hubAbsent = true;
+        }
         if (this.hubLink && !this.hubLink.fp) this.dropHubLink(false);
+        else this.refreshConnected();
         return;
       }
       if (type === 'unavailable-id') {
@@ -477,6 +516,7 @@ class P2PRoom implements NamedRoom {
       }
       if (type === 'network' || type === 'server-error' || type === 'socket-error' || type === 'socket-closed' || type === 'disconnected') {
         this.signalOk = false;
+        this.hubAbsent = false;
         if (!opened) {
           this.setIssue(P2P_MESSAGES.signal);
           this.retryPeer();
@@ -580,14 +620,16 @@ class P2PRoom implements NamedRoom {
       this.view.clear();
       this.firePeers();
     }
-    this.setConnected(false);
+    this.refreshConnected();
     this.schedule(() => this.connectToHub());
   }
 
   // ---------------------------------------------------------------- links (both sides)
 
   private adopt(conn: ConnLike): Link {
-    const link: Link = { conn, fp: null, pub: null, myCh: randomToken(16), lastRx: Date.now(), queue: Promise.resolve(), closed: false };
+    hardenConn(conn);
+    const now = Date.now();
+    const link: Link = { conn, fp: null, pub: null, myCh: randomToken(16), lastRx: now, born: now, queue: Promise.resolve(), closed: false, nextP: null, pTimer: null, lastPAt: 0 };
     if (this.isHub) this.pending.add(link);
     const hello = () => this.send(link, { t: 'hi', v: 1, room: this.name, pub: this.me.pub, ch: link.myCh });
     if (conn.open) hello();
@@ -598,7 +640,12 @@ class P2PRoom implements NamedRoom {
       link.queue = link.queue.then(() => this.onData(link, d)).catch(() => this.onLinkClosed(link, false));
     });
     conn.on('close', () => this.onLinkClosed(link, false));
-    conn.on('error', (e) => this.onLinkClosed(link, (e as { type?: string } | null)?.type === 'negotiation-failed'));
+    conn.on('error', (e) => {
+      const type = (e as { type?: string } | null)?.type;
+      // a message we could not send is not a reason to drop the member (sends are size-checked anyway)
+      if (type === 'message-too-big') return;
+      this.onLinkClosed(link, type === 'negotiation-failed');
+    });
     return link;
   }
 
@@ -626,11 +673,13 @@ class P2PRoom implements NamedRoom {
     if (!link.fp) return; // nothing before the handshake
     if (this.isHub) {
       if (m.t !== 'p') return; // clients can only publish their own presence
-      const prev = this.view.get(link.fp);
-      if (prev && prev.at === m.at && JSON.stringify(prev.presence) === JSON.stringify(m.presence)) return;
-      this.view.set(link.fp, { presence: m.presence, at: m.at });
-      this.firePeers();
-      for (const [fp, l] of this.links) if (fp !== link.fp) this.send(l, { t: 'rel', peer: link.fp, presence: m.presence, at: m.at });
+      // latest wins: at most one presence per PRESENCE_MIN_INTERVAL_MS per member is applied and relayed
+      link.nextP = { presence: m.presence, at: m.at };
+      if (!link.pTimer) {
+        const wait = link.lastPAt + PRESENCE_MIN_INTERVAL_MS - Date.now();
+        if (wait <= 0) this.flushPresence(link);
+        else link.pTimer = setTimeout(() => this.flushPresence(link), wait);
+      }
       return;
     }
     if (link !== this.hubLink) return;
@@ -648,10 +697,25 @@ class P2PRoom implements NamedRoom {
     }
   }
 
+  /** hub: apply and relay a member's latest presence (already validated and re-serialized by parseWire) */
+  private flushPresence(link: Link) {
+    link.pTimer = null;
+    const m = link.nextP;
+    link.nextP = null;
+    if (!m || link.closed || this.gone || !link.fp || this.links.get(link.fp) !== link) return;
+    link.lastPAt = Date.now();
+    const prev = this.view.get(link.fp);
+    if (prev && prev.at === m.at && JSON.stringify(prev.presence) === JSON.stringify(m.presence)) return;
+    this.view.set(link.fp, m);
+    this.firePeers();
+    for (const [fp, l] of this.links) if (fp !== link.fp) this.send(l, { t: 'rel', peer: link.fp, presence: m.presence, at: m.at });
+  }
+
   private authed(link: Link, fp: string) {
     link.fp = fp;
     if (this.isHub) {
       this.pending.delete(link);
+      if (!this.links.has(fp) && this.links.size >= MAX_MEMBERS) return this.closeLink(link, true);
       const old = this.links.get(fp);
       if (old && old !== link) this.closeLink(old, true); // same document reconnected — keep the newest link
       this.links.set(fp, link);
@@ -664,9 +728,10 @@ class P2PRoom implements NamedRoom {
     if (this.connectTimer) clearTimeout(this.connectTimer);
     this.connectTimer = null;
     this.attempt = 0;
+    this.hubAbsent = false;
     if (this.issue === P2P_MESSAGES.blocked) this.setIssue(null);
     if (this.own) this.send(link, { t: 'p', presence: this.own, at: this.ownAt });
-    this.setConnected(true);
+    this.refreshConnected();
   }
 
   private onLinkClosed(link: Link, iceFailed: boolean) {
@@ -682,6 +747,9 @@ class P2PRoom implements NamedRoom {
 
   /** close a link and forget what it carried */
   private closeLink(link: Link, quiet = false) {
+    if (link.pTimer) clearTimeout(link.pTimer);
+    link.pTimer = null;
+    link.nextP = null;
     if (!link.closed) {
       link.closed = true;
       try {
@@ -716,12 +784,15 @@ class P2PRoom implements NamedRoom {
       else this.send(l, { t: 'hb' });
     }
     // unauthenticated incoming links that never finish the handshake
-    for (const l of [...this.pending]) if (now - l.lastRx > this.t.opts.connectTimeoutMs) this.closeLink(l, true);
+    // (deadline from the link's creation: `hb` or junk does not extend it — BUG-028)
+    for (const l of [...this.pending]) if (now - l.born > this.t.opts.connectTimeoutMs) this.closeLink(l, true);
   }
 
   private send(link: Link, m: Wire) {
     if (link.closed || !link.conn.open) return;
     try {
+      // never hand PeerJS a message it would refuse (its error would close the recipient's link — BUG-027)
+      if (m.t !== 'hb' && utf8.encode(JSON.stringify(m)).byteLength > MAX_SEND_BYTES) return;
       link.conn.send(m);
     } catch {
       /* the close event follows */
@@ -732,6 +803,8 @@ class P2PRoom implements NamedRoom {
 
   private refreshConnected() {
     if (this.isHub) this.setConnected(this.signalOk || this.links.size > 0);
+    // client: linked to the hub, or the signalling server (= our network works) says the host is not there
+    else this.setConnected(!!this.hubLink?.fp || (this.signalOk && this.hubAbsent));
   }
   private setConnected(c: boolean) {
     if (this.gone || c === this.isConnected) return;
@@ -755,17 +828,42 @@ function proofData(room: string, challenge: string, verifierPub: string) {
 
 const TOKEN_RE = /^[A-Za-z0-9_-]{1,400}$/;
 
-/** Validate an incoming message; anything malformed or oversized → null. */
+/**
+ * PeerJS parses a message before the app sees it (JSON / msgpack): a `null`, junk bytes or a bad chunk from any
+ * peer would throw inside its data-channel listener → an uncaught error in the page (BUG-030). Such messages are
+ * dropped here. Duck-typed: a no-op for connections that are not PeerJS DataConnections (tests).
+ */
+export function hardenConn(conn: ConnLike) {
+  const c = conn as unknown as { _handleDataMessage?: (e: unknown) => unknown; __khodGuard?: boolean };
+  if (c.__khodGuard || typeof c._handleDataMessage !== 'function') return;
+  const orig = c._handleDataMessage;
+  c._handleDataMessage = function (this: unknown, e: unknown) {
+    try {
+      return orig.call(this, e);
+    } catch {
+      return undefined; // malformed message from the remote side — ignored
+    }
+  };
+  c.__khodGuard = true;
+}
+
+/**
+ * Validate an incoming message; anything malformed or oversized → null. Presences come back as a fresh copy
+ * parsed from their own serialization (plain JSON data, ≤ MAX_PRESENCE_BYTES UTF-8 bytes).
+ */
 export function parseWire(raw: unknown): Wire | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const m = raw as Record<string, unknown>;
   const okAt = (x: unknown) => typeof x === 'number' && Number.isFinite(x);
-  const okPresence = (x: unknown) => {
-    if (x !== null && (typeof x !== 'object' || Array.isArray(x))) return false;
+  const presence = (x: unknown): { v: unknown } | null => {
+    if (x !== null && (typeof x !== 'object' || Array.isArray(x))) return null;
     try {
-      return JSON.stringify(x).length <= MAX_MESSAGE_CHARS;
+      const s = JSON.stringify(x);
+      // cheap pre-check (a UTF-16 unit is ≥ 1 UTF-8 byte), then the exact byte count
+      if (s.length > MAX_PRESENCE_BYTES || utf8.encode(s).byteLength > MAX_PRESENCE_BYTES) return null;
+      return { v: JSON.parse(s) };
     } catch {
-      return false;
+      return null;
     }
   };
   switch (m.t) {
@@ -778,12 +876,14 @@ export function parseWire(raw: unknown): Wire | null {
     case 'proof':
       return typeof m.sig === 'string' && TOKEN_RE.test(m.sig) ? { t: 'proof', sig: m.sig } : null;
     case 'p':
-    case 'own':
-      return okAt(m.at) && okPresence(m.presence) ? { t: m.t, presence: m.presence, at: m.at as number } : null;
-    case 'rel':
-      return typeof m.peer === 'string' && PEER_RE.test(m.peer) && okAt(m.at) && okPresence(m.presence)
-        ? { t: 'rel', peer: m.peer, presence: m.presence, at: m.at as number }
-        : null;
+    case 'own': {
+      const p = okAt(m.at) ? presence(m.presence) : null;
+      return p ? { t: m.t, presence: p.v, at: m.at as number } : null;
+    }
+    case 'rel': {
+      const p = typeof m.peer === 'string' && PEER_RE.test(m.peer) && okAt(m.at) ? presence(m.presence) : null;
+      return p ? { t: 'rel', peer: m.peer as string, presence: p.v, at: m.at as number } : null;
+    }
     case 'gone':
       return typeof m.peer === 'string' && PEER_RE.test(m.peer) ? { t: 'gone', peer: m.peer } : null;
     default:

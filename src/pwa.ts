@@ -27,9 +27,9 @@ export function initPwa() {
   });
   const secure = location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1';
   if ('serviceWorker' in navigator && secure) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('./sw.js').catch((err) => console.info('service worker not registered', err));
-    });
+    // registered at once (not on `load`): it installs the engine files into its cache, so the app — Stockfish
+    // included — works offline after the first visit even if the tab is closed soon
+    navigator.serviceWorker.register('./sw.js').catch((err) => console.info('service worker not registered', err));
   }
 }
 

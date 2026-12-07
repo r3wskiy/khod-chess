@@ -467,10 +467,17 @@ no manifest, no PeerJS code — checked by grepping the bundle).
 - Icons: `npm run icons` (`scripts/make-icons.mjs`, Playwright Chromium) rasterises `design/appicon.svg` →
   `web/icons/{icon-192,icon-512,maskable-512,apple-touch-icon}.png`, `desktop/build/icon.png` (1024) + `build/icons/`.
   PNGs are committed (CI has no rasteriser step).
-- Service worker (`web/sw.js`): install precaches the shell; navigations network-first → cached shell offline; other
-  same-origin GETs cache-first, runtime cache `khod-runtime-v1` (the 7 MB wasm is cached on first use); cross-origin
-  ignored. No `skipWaiting` — a new version activates when all old tabs are closed. Registered only on https/localhost and
-  never inside Electron.
+- Service worker (`web/sw.js`), registered at once on start-up (not on `load`), only on https/localhost, never in
+  Electron. Caches (round-3 fixes BUG-023/024/025):
+  - `khod-shell-<version>` — index, hashed JS/CSS, woff2, icons; precached on install (`cache: 'reload'`);
+  - `khod-engine-<hash of the engine files' contents>` — `engine-worker.js`, loader, 7 MB wasm; filled on install
+    (non-fatal; retried on activate, and the fetch handler stores engine files there too), so the engine works offline
+    after the *first* visit; kept across app deploys, replaced when the engine changes (same names included);
+  - `khod-runtime-<version>` — any other same-origin GET; on activate every `khod-*` cache that is not the new
+    version's is deleted (old shells, runtimes, engines).
+  Navigations network-first; only the app's start page (scope root / `index.html`, 200, `text/html`) is stored as the
+  offline shell. Other same-origin GETs cache-first; cross-origin ignored. No `skipWaiting` — a new version activates
+  when all old tabs are closed. `vite.config.ts` fills `__VERSION__`, `__ENGINE_VERSION__`, `__PRECACHE__`, `__ENGINE_FILES__`.
 - **Engine + SW gotcha (fixed)**: a worker script served from a SW cache loses its `#hash` (its location = the cached
   response URL), so stockfish.js fell back to `engine-worker.wasm` → 404. `public/engine/engine-worker.js` now rewrites
   fetches of `engine-worker.wasm` to `./stockfish-18-lite-single.wasm` (no-op in the artifact, where the hash is present).
@@ -490,7 +497,15 @@ no manifest, no PeerJS code — checked by grepping the bundle).
 - **Topology** (star): host document registers PeerJS id `khod-<code>` (`hubPeerId('g-<code>')`); guests/spectators
   register `khod-<code>-<random>` and open one reliable JSON data connection to the hub. Hub keeps every member's
   presence and relays: `own` (hub's presence), `rel {peer}` (third party, stamped by the hub), `gone {peer}`; clients send
-  only `p` (their own presence). Max 32 members, message ≤ 16 KiB, `parseWire` validates everything.
+  only `p` (their own presence). Max 32 authenticated members; `parseWire` validates everything.
+- **Limits (round 3, BUG-027…030)**: presence ≤ `MAX_PRESENCE_BYTES` = 8192 UTF-8 bytes of JSON (OnlineGame's worst case
+  is ≤ 4096) for `p`/`own`/`rel`; the accepted presence is re-parsed from its own serialization (plain bounded data) and
+  only that is stored/relayed; `send()` drops anything > 16 000 bytes (PeerJS JSON MTU 16 300) and `message-too-big`
+  never closes a link. Hub presence rate limit: per connection latest-wins, ≤ 1 applied/relayed update per 50 ms
+  (`PRESENCE_MIN_INTERVAL_MS`), the first after a pause at once. Handshakes: deadline from link creation (`born`, `hb`
+  does not extend it), ≤ 2 pending per remote PeerJS id and ≤ 8 in total (oldest gives way), not counted in the member
+  cap. `hardenConn()` wraps PeerJS's `_handleDataMessage` so unparsable input (`null`, junk, bad msgpack chunks) is
+  dropped instead of throwing.
 - **Identity**: per document an ECDSA P-256 key pair (WebCrypto; `IdentityProvider` injectable). Every connection does a
   mutual challenge–response (`hi {room, pub, ch}` → `proof {sig over "khod-p2p/1|room|challenge|verifierPub"}`); nothing
   but `hi/proof/hb` is accepted before it. `peer` = `fingerprint(pub)` = `'k' + 22 base64url chars of SHA-256` — stamped by
@@ -500,14 +515,18 @@ no manifest, no PeerJS code — checked by grepping the bundle).
   Why not the raw PeerJS id: ids are first-come on the signalling server and could be re-registered by someone else after
   the owner disconnects (and the hub id is the same across host reloads).
 - **Liveness**: `hb` every 2 s on each link, link dropped after 9 s silent; unauthenticated links dropped after 15 s.
-  Client: hub link lost → offline, view cleared, reconnect with capped backoff 1/2/4/8 s (±15 % jitter); `peer-unavailable`
-  (no hub yet) → retry. Hub: `unavailable-id` on resume (old registration still alive after a crash/reload) → issue
+  Client: hub link lost → view cleared, reconnect with capped backoff 1/2/4/8 s (±15 % jitter); `peer-unavailable`
+  (no hub) → `hubAbsent` + retry. Client `connected()` = authenticated hub link **or** (signalling ok **and** the server
+  answered `peer-unavailable`): host gone for good → «Соперник отключился», its clock runs, the guest claims on time
+  (BUG-026); own network loss → «Нет связи». `hostMissing()` (optional on `NamedRoom`, → `OnlineState.hostMissing`). Hub: `unavailable-id` on resume (old registration still alive after a crash/reload) → issue
   «Адрес партии ещё занят…», retry with backoff until it frees; signalling loss → `peer.reconnect()` keeping open data
   links; `connected()` = signalling ok or ≥ 1 live link. `pagehide` → `leave()` (destroys the Peer → id freed at once).
 - **Messages** (`P2P_MESSAGES`): `blocked` «Не удалось соединиться: возможно, сеть блокирует прямые соединения. Попробуйте
   другую сеть или мобильный интернет.» (ICE `negotiation-failed`, or no data channel within 15 s while signalling works);
   `signal` (lost, reconnecting), `signalFail` (join could not reach signalling in 15 s → create/join reject), `hostWait`,
-  `unsupported`. The join «не найдена» timer is 15 s in the web build (6 s artifact) and shows the issue instead when set.
+  `unsupported`. The join «не найдена» timer is 15 s in the web build (6 s artifact) and shows the issue instead when set; in P2P
+  «не найдена» only when `hostMissing` (the server said so) — with no answer yet (very slow network) it re-checks every
+  5 s up to 60 s («медленная сеть, ждём ответа»), then «связь слишком медленная или нестабильная».
 - Signalling: PeerJS cloud `0.peerjs.com:443` by default; build-time override `VITE_PEER_HOST/PORT/PATH/SECURE/KEY`
   (`signalConfig()`). ICE: `stun:stun.l.google.com:19302`, no TURN.
 
@@ -523,11 +542,13 @@ AppImage x64 (`publish: null`, unsigned, `identity: null`).
 ### CI (`.github/workflows/`)
 `pages.yml` (push main → vitest, build:web, configure-pages@v6, upload-pages-artifact@v5, deploy-pages@v5) and
 `release.yml` (tag `v*` → matrix windows/macos/ubuntu → electron-builder → upload-artifact@v7 → download-artifact@v8 →
-softprops/action-gh-release@v3; desktop version from the tag; `CSC_IDENTITY_AUTO_DISCOVERY=false`). Majors checked with
+softprops/action-gh-release@v3; desktop version from the tag; `CSC_IDENTITY_AUTO_DISCOVERY=false`; workflow
+`contents: read`, only the `release` job has `contents: write`). Majors checked with
 `git ls-remote --tags` (checkout/setup-node v7).
 
 ### Tests (round 3)
-- `tests/room-p2p.test.ts` (14) with `tests/helpers/mock-peerjs.ts` (in-memory signalling: ids, unavailable-id,
+- `tests/room-p2p.test.ts` (19; round-3 fixes: byte cap + fresh copy, `hardenConn`, half-open links with `hb`
+  + per-peer cap, flood coalescing, host gone → guest connected/`hostMissing`/wins on time) with `tests/helpers/mock-peerjs.ts` (in-memory signalling: ids, unavailable-id,
   peer-unavailable, ICE-blocked, crash with a lingering id, signalling drop; mock identity oracle): wire validation, real
   WebCrypto sign/verify + real-key handshake, relay/stamping, forged payloads (no handshake, replayed public key, rel/own/
   gone from a client, malicious hub vouching for client/hub), code collision, no signalling, blocked network → issue →

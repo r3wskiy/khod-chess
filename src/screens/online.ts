@@ -26,6 +26,9 @@ import { avatar, ClockView, colorPicker, pageHead, timePicker } from '../ui/widg
 
 /** P2P: signalling + WebRTC set-up take longer than the platform room */
 const NOT_FOUND_MS = STANDALONE ? 15000 : 6000;
+/** P2P on a very slow network: while the signalling server has not said «no such host», keep waiting up to this */
+const SLOW_JOIN_MAX_MS = 60000;
+const SLOW_JOIN_RECHECK_MS = 5000;
 /** a transport error message in Russian (P2P) is shown as is */
 const russian = (e: unknown) => (e instanceof Error && /[а-яё]/i.test(e.message) ? e.message : null);
 const HISTORY_KEY = 'online.saved.v1';
@@ -293,20 +296,36 @@ class OnlineView {
     }
     this.st = g.getState();
     this.maybeEnterGame();
-    // no host after a while → wrong code
-    this.joinTimer = window.setTimeout(() => {
-      const st = this.st;
-      if (this.g === g && st && st.role === 'guest' && !st.myColor && st.moves.length === 0 && this.mode !== 'game') {
-        g.leave();
-        g.forget(code);
-        this.detach();
-        this.g = null;
-        this.st = null;
-        this.joinStatus.hidden = true;
-        // a blocked network looks like «no host» — say what really happened
-        this.joinErr.textContent = st.issue ?? 'Партия с таким кодом не найдена. Проверьте код или попросите новый';
+    // no host after a while → wrong code. The P2P transport can tell «the host is not registered» (a definite
+    // answer from the signalling server) from «no answer yet» (very slow network): keep waiting in the latter case.
+    const started = Date.now();
+    const check = () => {
+      if (this.g !== g || this.mode === 'game') return;
+      const st = g.getState();
+      if (!(st.role === 'guest' && !st.myColor && st.moves.length === 0)) return;
+      if (st.hostMissing === false && !st.issue && Date.now() - started < SLOW_JOIN_MAX_MS) {
+        clear(
+          this.joinStatus,
+          h('span.on-dot.waiting'),
+          h('div', null, h('b', { text: 'Подключение…' }), h('span', { text: `Код ${code.toUpperCase()} · медленная сеть, ждём ответа` })),
+        );
+        this.joinTimer = window.setTimeout(check, SLOW_JOIN_RECHECK_MS);
+        return;
       }
-    }, NOT_FOUND_MS);
+      g.leave();
+      g.forget(code);
+      this.detach();
+      this.g = null;
+      this.st = null;
+      this.joinStatus.hidden = true;
+      // a blocked network looks like «no host» — say what really happened
+      this.joinErr.textContent =
+        st.issue ??
+        (st.hostMissing === false
+          ? 'Не удалось подключиться к партии: связь слишком медленная или нестабильная. Попробуйте ещё раз'
+          : 'Партия с таким кодом не найдена. Проверьте код или попросите новый');
+    };
+    this.joinTimer = window.setTimeout(check, NOT_FOUND_MS);
   }
 
   /** leave the room and go back to the lobby (the game stays saved for rejoining by code) */

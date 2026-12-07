@@ -1,22 +1,55 @@
 /* «Ход» service worker (web build only). Generated from web/sw.js by vite.config.ts at build time.
- * - app shell (index, hashed JS/CSS, icons, engine worker + loader) is precached on install;
- * - the 7 MB engine .wasm is cached on first use;
- * - navigations: network first, cached shell when offline; everything else same-origin: cache first.
- * A new version waits until every tab of the old one is closed (no mixed versions). */
+ * Caches:
+ * - khod-shell-<version>: index, hashed JS/CSS, fonts, icons — precached on install, one per deploy;
+ * - khod-engine-<hash of the engine files>: engine worker, loader and the 7 MB wasm — fetched on install (so the
+ *   engine works offline after the *first* visit), kept across deploys while the engine is unchanged, replaced
+ *   when a new engine ships (even under the same file names);
+ * - khod-runtime-<version>: anything else same-origin fetched while this version is active; dropped on update.
+ * Navigations: network first; only the app's own index.html (scope root / index.html, text/html) becomes the
+ * offline shell. Everything else same-origin: cache first. A new version waits until every tab of the old one is
+ * closed (no mixed versions); on activate every cache of older versions is deleted. */
 const VERSION = '__VERSION__';
+const ENGINE_VERSION = '__ENGINE_VERSION__';
 const SHELL = 'khod-shell-' + VERSION;
-const RUNTIME = 'khod-runtime-v1';
+const ENGINE = 'khod-engine-' + ENGINE_VERSION;
+const RUNTIME = 'khod-runtime-' + VERSION;
 const PRECACHE = __PRECACHE__;
+const ENGINE_FILES = __ENGINE_FILES__;
+const OWN = [SHELL, ENGINE, RUNTIME];
+
+function scopeUrl(path) {
+  return new URL(path, self.registration.scope).href;
+}
+
+/** fill the engine cache with whatever it lacks (idempotent; revalidates against the server) */
+async function warmEngine() {
+  const c = await caches.open(ENGINE);
+  for (const f of ENGINE_FILES) {
+    const url = scopeUrl(f);
+    if (await c.match(url)) continue;
+    const res = await fetch(new Request(url, { cache: 'no-cache' }));
+    if (!res.ok) throw new Error(`engine file ${f}: HTTP ${res.status}`);
+    await c.put(url, res);
+  }
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(SHELL).then((c) => c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })))));
+  event.waitUntil(
+    (async () => {
+      const c = await caches.open(SHELL);
+      await c.addAll(PRECACHE.map((u) => new Request(u, { cache: 'reload' })));
+      // not fatal: if the wasm cannot be fetched now, it is cached on first use (fetch handler) or on activate
+      await warmEngine().catch((err) => console.info('engine not cached on install', err));
+    })(),
+  );
 });
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      for (const k of await caches.keys()) if (k.startsWith('khod-shell-') && k !== SHELL) await caches.delete(k);
-      // drop runtime entries the new shell already has (e.g. old engine files)
+      // old shells, old engines, runtime entries of older versions (their hashed assets are garbage now)
+      for (const k of await caches.keys()) if (k.startsWith('khod-') && !OWN.includes(k)) await caches.delete(k);
+      await warmEngine().catch(() => {});
       await self.clients.claim();
     })(),
   );
@@ -26,8 +59,10 @@ self.addEventListener('message', (event) => {
   if (event.data === 'skipWaiting') self.skipWaiting();
 });
 
-function scopeUrl(path) {
-  return new URL(path, self.registration.scope).href;
+/** the request is the app's start page (what the offline shell must be) */
+function isShellUrl(url) {
+  const path = url.origin + url.pathname;
+  return path === scopeUrl('./') || path === scopeUrl('index.html');
 }
 
 self.addEventListener('fetch', (event) => {
@@ -40,7 +75,8 @@ self.addEventListener('fetch', (event) => {
       (async () => {
         try {
           const res = await fetch(req);
-          if (res.ok) {
+          const html = /^text\/html\b/i.test(res.headers.get('content-type') || '');
+          if (res.ok && res.type === 'basic' && html && isShellUrl(url)) {
             const c = await caches.open(SHELL);
             await c.put(scopeUrl('./'), res.clone());
           }
@@ -59,8 +95,9 @@ self.addEventListener('fetch', (event) => {
       if (cached) return cached;
       const res = await fetch(req);
       if (res.ok && res.type === 'basic') {
-        const c = await caches.open(RUNTIME);
-        await c.put(req, res.clone());
+        const engine = ENGINE_FILES.some((f) => scopeUrl(f) === url.origin + url.pathname);
+        const c = await caches.open(engine ? ENGINE : RUNTIME);
+        await c.put(engine ? url.origin + url.pathname : req, res.clone());
       }
       return res;
     })(),
