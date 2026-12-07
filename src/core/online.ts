@@ -70,10 +70,25 @@ export interface RoomTransport {
 export const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
 export const CODE_LENGTH = 6;
 
-export function generateCode(random: () => number = secureRandom): string {
+/**
+ * Codes carry their mode (so a guest just types the code): a «Вдвоём против Фишера» code has
+ * (sum of alphabet indices) % 8 === 0, an ordinary game code never has. `kind` picks the class.
+ */
+const codeSum = (code: string) => [...code].reduce((a, ch) => a + Math.max(0, CODE_ALPHABET.indexOf(ch)), 0);
+export const isCoopCode = (code: string): boolean => codeSum(code) % 8 === 0;
+export function generateCode(random: () => number = secureRandom, kind: 'game' | 'coop' = 'game'): string {
+  const N = CODE_ALPHABET.length;
   let s = '';
-  for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[Math.floor(random() * CODE_ALPHABET.length) % CODE_ALPHABET.length];
-  return s;
+  for (let i = 0; i < CODE_LENGTH; i++) s += CODE_ALPHABET[Math.floor(random() * N) % N];
+  const head = s.slice(0, -1);
+  const last = CODE_ALPHABET.indexOf(s[s.length - 1]);
+  if (kind === 'coop') {
+    // the last character completes the checksum: one of the ~4 characters that make it 0 mod 8
+    const fits = [...CODE_ALPHABET].filter((_, i) => (codeSum(head) + i) % 8 === 0);
+    return head + fits[last % fits.length];
+  }
+  // ordinary game: step the last character out of the coop class (+1 or wrap −30, never ≡ 0 mod 8)
+  return isCoopCode(s) ? head + CODE_ALPHABET[(last + 1) % N] : s;
 }
 /** User input → code, or null. Case, spaces and dashes are ignored. */
 export function normalizeCode(input: string): string | null {

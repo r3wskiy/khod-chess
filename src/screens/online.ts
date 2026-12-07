@@ -4,6 +4,10 @@ import { engineState, go, history, settings, store, tcLabel, timeSpec, updateSet
 import { castlingRookSquare, kingSquare } from '../board.ts';
 import { REASON_LABELS } from '../core/game.ts';
 import { pgnTagValue } from '../core/notation.ts';
+import { isCoopCode } from '../core/online.ts';
+import { savedCoopGames, type CoopGame, type CoopState } from '../core/coop.ts';
+import { newCoopGame, setCoopEnv } from './fischer.ts';
+import { portrait } from '../ui/fischer.ts';
 import {
   normalizeCode,
   OnlineGame,
@@ -17,7 +21,7 @@ import { onlineTransport, ONLINE_UNSUPPORTED_BROWSER, standaloneTransport } from
 import { STANDALONE } from '../target.ts';
 import { BroadcastRoomTransport } from '../core/room-broadcast.ts';
 import { FakeRoomHub } from '../core/room-fake.ts';
-import { createMemoryStore, readJson, writeJson, type KeyValueStore } from '../core/storage.ts';
+import { createMemoryStore, createStore, readJson, writeJson, type KeyValueStore } from '../core/storage.ts';
 import { resultSound, sfx, wireBoardSounds } from '../sound.ts';
 import { boardColumn } from '../ui/boardview.ts';
 import { clear, confirmButton, copyText, h, icon, plural } from '../ui/dom.ts';
@@ -120,6 +124,23 @@ class OnlineView {
   private joinStatus = h('div.on-status', { hidden: true });
   private pendingColor: Color | 'random' = settings.onlineColor;
   private pendingTime = settings.onlineTime;
+  // «Вдвоём против Фишера» (round 5): mode cards, coop create / join, one-device setup
+  lobbyMode: 'duel' | 'fischer' | 'local' = 'duel';
+  private modeEls: Record<'duel' | 'fischer' | 'local', HTMLButtonElement> | null = null;
+  private modesEl: HTMLElement | null = null;
+  coop: CoopGame | null = null;
+  private coopSt: CoopState | null = null;
+  private coopUnsub: (() => void)[] = [];
+  private coopColor: Color | 'random' = 'random';
+  private coopTimer = 0;
+  private localColor: Color | 'random' = 'random';
+  private localNames: [HTMLInputElement, HTMLInputElement] = [
+    h('input.fi-n1', { type: 'text', maxlength: '24', placeholder: 'Игрок 1', 'aria-label': 'Имя первого игрока', autocomplete: 'off' }),
+    h('input.fi-n2', { type: 'text', maxlength: '24', placeholder: 'Игрок 2', 'aria-label': 'Имя второго игрока', autocomplete: 'off' }),
+  ];
+  private localPanel = h('section.panel.on-create.fi-local');
+  private localInfo = h('section.panel.fi-local-info');
+  private resumeRow = h('div.panel.fi-resume', { hidden: true });
 
   // game DOM
   private gameEl: HTMLElement;
@@ -283,9 +304,12 @@ class OnlineView {
     }
   }
 
-  async join(input: string) {
+  async join(input: string, kind?: 'game') {
     const code = normalizeCode(input);
     if (!this.transport || !code) return;
+    // the code tells the mode (a «Вдвоём против Фишера» code), unless it is our own saved ordinary game
+    const savedNormal = (readJson<{ games?: { code?: string }[] } | null>(this.opts.store, 'online.v1', null)?.games ?? []).some((x) => x?.code === code);
+    if (!kind && !savedNormal && isCoopCode(code)) return this.joinCoop(code);
     if (this.g && this.st?.code === code && this.st.status !== 'left') {
       this.maybeEnterGame(true);
       return;
@@ -426,14 +450,22 @@ class OnlineView {
 
   private renderLobby() {
     this.lobby.hidden = this.mode === 'game';
+    const modes = this.modeCards();
+    // one device needs no network: available while connecting and without online play
+    if (this.lobbyMode === 'local') {
+      this.renderLocal();
+      if (!this.lobby.contains(this.localPanel)) clear(this.lobby, modes, h('div.on-panels', null, this.localPanel, this.localInfo));
+      return;
+    }
     if (this.mode === 'loading') {
-      clear(this.lobby, h('section.panel.on-unavail', null, h('p.muted', { text: 'Подключение…' })));
+      clear(this.lobby, modes, h('section.panel.on-unavail', null, h('p.muted', { text: 'Подключение…' })));
       return;
     }
     if (this.mode === 'unavailable') {
       const dev = location.hash === '#dev-online';
       clear(
         this.lobby,
+        modes,
         h(
           'section.panel.on-unavail',
           null,
@@ -446,9 +478,12 @@ class OnlineView {
     }
     this.renderCreate();
     this.renderJoin();
+    this.renderResume();
     if (!this.lobby.firstChild || !this.lobby.contains(this.createPanel)) {
       clear(
         this.lobby,
+        modes,
+        this.resumeRow,
         h('label.on-namerow', null, h('span', { text: 'Ваше имя' }), this.nameIn),
         h('div.on-panels', null, this.createPanel, this.joinPanel),
         this.diagLobby,
@@ -456,7 +491,283 @@ class OnlineView {
     }
   }
 
+  // ------------------------------------------------------------ round 5: modes, coop, one device
+
+  /** «Один на один · Вдвоём против Фишера · Вдвоём за одним устройством» (not in the dev demo views). */
+  private modeCards(): HTMLElement | null {
+    if (this.opts.label) return null;
+    if (!this.modeEls) {
+      const pick = (m: 'duel' | 'fischer' | 'local') => () => this.setLobbyMode(m);
+      const duel = h(
+        'button.fi-mode',
+        { type: 'button', role: 'radio', 'data-mode': 'duel', onclick: pick('duel') },
+        h('span.mi', null, h('span.pair', null, avatar('А'), avatar('', { me: true }))),
+        h('b', { text: 'Один на один' }),
+        h('span.s', { text: 'С другом по коду из 6 знаков' }),
+      );
+      const boss = h(
+        'button.fi-mode.boss',
+        { type: 'button', role: 'radio', 'data-mode': 'fischer', onclick: pick('fischer') },
+        h('span.fi-new', { text: '2 на 1' }),
+        portrait('smug'),
+        h('b', { text: 'Вдвоём против Фишера' }),
+        h('span.s', { text: 'Вы и друг ходите по очереди против чемпиона мира' }),
+      );
+      const phoneIc = h('span.mi', {
+        html: '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3.5" width="14" height="17" rx="2.5"/><path d="M10 17.5h4"/><circle cx="9.5" cy="9" r="1.6"/><circle cx="14.5" cy="9" r="1.6"/></svg>',
+      });
+      const local = h(
+        'button.fi-mode',
+        { type: 'button', role: 'radio', 'data-mode': 'local', onclick: pick('local') },
+        phoneIc,
+        h('b', { text: 'Вдвоём за одним устройством' }),
+        h('span.s', { text: 'Без сети: против Фишера, передавайте мышь' }),
+      );
+      this.modeEls = { duel, fischer: boss, local };
+      this.modesEl = h('div.fi-modes', { role: 'radiogroup', 'aria-label': 'Режим' }, duel, boss, local);
+    }
+    for (const [k, el] of Object.entries(this.modeEls)) el.setAttribute('aria-checked', String(k === this.lobbyMode));
+    return this.modesEl;
+  }
+
+  setLobbyMode(m: 'duel' | 'fischer' | 'local') {
+    if (m === this.lobbyMode) return;
+    // leaving a coop lobby that is still waiting: cancel it
+    if (m !== 'fischer' && this.coop) this.cancelCoop();
+    this.lobbyMode = m;
+    this.lobbySig = '';
+    clear(this.lobby);
+    this.renderLobby();
+  }
+
+  private renderResume() {
+    const saved = this.lobbyMode !== 'local' && !this.opts.label ? savedCoopGames(this.opts.store).filter((g) => !g.over && g.plies > 0) : [];
+    const g = saved[0];
+    this.resumeRow.hidden = !g || !!this.coop;
+    if (!g) return;
+    clear(
+      this.resumeRow,
+      portrait('neutral', true),
+      h('div', null, h('b', { text: 'Незаконченная партия против Фишера' }), h('span', { text: `${g.partnerName ? `С ${g.partnerName} · ` : ''}код ${g.code.toUpperCase()} · ${g.plies} ${plural(g.plies, 'полуход', 'полухода', 'полуходов')}` })),
+      h('button.btn-primary', { type: 'button', 'data-act': 'coop-resume', text: 'Продолжить', onclick: () => go('fischer', { fischer: { resume: g.code } }) }),
+    );
+  }
+
+  private renderCoopCreate() {
+    const st = this.coopSt;
+    if (this.coop && st && st.role === 'host') {
+      const code = st.code.toUpperCase();
+      const copyBtn = h('button.btn-primary.btn-big', { type: 'button' }, icon('copy'), 'Скопировать код');
+      let t = 0;
+      copyBtn.addEventListener('click', async () => {
+        const ok = await copyText(code);
+        clear(copyBtn, icon(ok ? 'check' : 'copy'), ok ? 'Скопировано' : 'Не удалось скопировать');
+        clearTimeout(t);
+        t = window.setTimeout(() => clear(copyBtn, icon('copy'), 'Скопировать код'), 1500);
+      });
+      const joined = st.partnerPresent;
+      clear(
+        this.createPanel,
+        h('div.on-ptop', null, h('span.eyebrow', { text: 'Ваша партия · 2 на 1' }), h('span.muted.small', { text: `Команда: ${st.teamColor === 'w' ? 'белые' : 'чёрные'}` })),
+        h('h2', { text: 'Код для напарника' }),
+        h('div.on-code', { 'aria-label': `Код ${code.split('').join(' ')}`, 'data-code': st.code, 'data-coop': '1' }, ...code.split('').map((ch) => h('span', { text: ch }))),
+        h('div.on-code-row', null, copyBtn, h('button.btn-ghost', { type: 'button', text: 'Отменить', onclick: () => this.cancelCoop(true) })),
+        h(
+          'div.on-status',
+          null,
+          h('span', { class: `on-dot ${joined ? 'online' : 'waiting'}` }),
+          h(
+            'div',
+            null,
+            h('b', { text: joined ? `Напарник подключился: ${st.partnerName}` : 'Ожидание напарника…' }),
+            h('span', { text: joined ? 'Начинаем партию' : 'Партия начнётся, как только он введёт код' }),
+            st.issue && !joined ? h('span.on-issue', { role: 'alert', text: st.issue }) : null,
+          ),
+        ),
+      );
+      return;
+    }
+    const colorSeg = colorPicker(this.coopColor, (v) => (this.coopColor = v));
+    clear(
+      this.createPanel,
+      h('span.eyebrow', { text: 'Новая партия · 2 на 1' }),
+      h('h2', { text: 'Создать партию против Фишера' }),
+      h('div.field', null, h('div.flabel', { text: 'Цвет команды' }), colorSeg.el),
+      h(
+        'div.fi-rule',
+        null,
+        portrait('neutral', true),
+        h('div', null, h('b', { text: 'Ходите строго по очереди.' }), ' Первый ход команды — ваш, второй — друга, и так далее. Подсказок, отмены и шкалы оценки нет. Фишер играет на полной силе.'),
+      ),
+      h('button.btn-primary.btn-big', { type: 'button', 'data-act': 'coop-create', text: 'Создать партию', onclick: () => void this.createCoop() }),
+    );
+  }
+
+  private renderLocal() {
+    if (!this.localNames[0].value && settings.onlineName && !this.localNames[0].dataset.touched) this.localNames[0].value = settings.onlineName;
+    for (const i of this.localNames) i.oninput = () => (i.dataset.touched = '1');
+    const colorSeg = colorPicker(this.localColor, (v) => (this.localColor = v));
+    const err = engineState === 'failed' ? h('p.on-err', { text: 'Движок недоступен — Фишер не может играть' }) : null;
+    const start = h('button.btn-primary.btn-big', { type: 'button', 'data-act': 'local-start', text: 'Начать партию' });
+    start.disabled = engineState === 'failed';
+    start.addEventListener('click', () => {
+      const names: [string, string] = [this.localNames[0].value.trim().slice(0, 24), this.localNames[1].value.trim().slice(0, 24)];
+      go('fischer', { fischer: { local: { color: this.localColor, names } } });
+    });
+    clear(
+      this.localPanel,
+      h('span.eyebrow', { text: 'Без сети · 2 на 1' }),
+      h('h2', { text: 'Вдвоём за одним устройством' }),
+      h('div.field', null, h('div.flabel', { text: 'Цвет команды' }), colorSeg.el),
+      h('div.field', null, h('div.flabel', { text: 'Имена (необязательно)' }), h('div.fi-names', null, ...this.localNames)),
+      h(
+        'div.fi-rule',
+        null,
+        portrait('neutral', true),
+        h('div', null, h('b', { text: 'Передавайте мышь.' }), ' Первый ход команды делает первый игрок, второй — второй, и так далее. Подсказок, отмены и шкалы оценки нет.'),
+      ),
+      err,
+      start,
+    );
+    if (!this.localInfo.childElementCount)
+      clear(
+        this.localInfo,
+        h('span.eyebrow', { text: 'Как играть' }),
+        h('h2', { text: 'Двое против чемпиона' }),
+        h(
+          'ol.on-howto',
+          null,
+          h('li', { text: 'Садитесь вдвоём у одного экрана — интернет не нужен.' }),
+          h('li', { text: 'Над доской написано, чей ход: Фишер не ждёт, пока вы договоритесь.' }),
+          h('li', { text: 'После каждого вашего хода он что-нибудь скажет. Не принимайте близко к сердцу.' }),
+        ),
+      );
+  }
+
+  private attachCoop(g: CoopGame) {
+    this.detachCoop();
+    this.coop = g;
+    this.coopSt = g.getState();
+    this.coopUnsub = [
+      g.on('change', (st) => {
+        this.coopSt = st;
+        if (st.role === 'spectator') return this.handoff();
+        const sig = ['c', st.role, st.code, st.partnerPresent, st.partnerName, st.teamColor, st.issue].join('|');
+        if (sig !== this.lobbySig && this.mode !== 'game') {
+          this.lobbySig = sig;
+          this.renderLobby();
+          this.renderJoinIssue();
+        }
+      }),
+      g.on('bothConnected', (e) => {
+        const st = g.getState();
+        // the engine holder holds Fischer until the intro is over (the game screen releases it)
+        if (st.engineHolder === st.role) g.holdBoss(true);
+        sfx('opponentJoined');
+        this.handoff(e);
+      }),
+    ];
+  }
+
+  private detachCoop() {
+    for (const u of this.coopUnsub) u();
+    this.coopUnsub = [];
+    clearTimeout(this.coopTimer);
+  }
+
+  /** The coop game moves to the «Фишер» screen (with the intro when both just met). */
+  private handoff(intro?: { game: number; host: string; guest: string; teamColor: Color }) {
+    const g = this.coop;
+    if (!g) return;
+    this.detachCoop();
+    this.coop = null;
+    this.coopSt = null;
+    this.joinStatus.hidden = true;
+    this.lobbySig = '';
+    if (this.mode !== 'game') this.renderLobby();
+    go('fischer', { fischer: { online: g, intro } });
+  }
+
+  private cancelCoop(forget = false) {
+    const g = this.coop;
+    if (!g) return;
+    const code = this.coopSt?.code;
+    this.detachCoop();
+    g.leave();
+    if (forget && code) g.forget(code);
+    this.coop = null;
+    this.coopSt = null;
+    this.lobbySig = '';
+    this.renderLobby();
+  }
+
+  async createCoop() {
+    if (!this.transport) return;
+    this.cancelCoop();
+    const g = newCoopGame(this.transport, this.opts.store);
+    this.attachCoop(g);
+    try {
+      const code = await g.create({ name: this.name(), color: this.coopColor });
+      this.coopSt = g.getState();
+      this.lobbySig = '';
+      this.renderLobby();
+      this.opts.onCreated?.(code);
+    } catch (e) {
+      this.detachCoop();
+      this.coop = null;
+      this.coopSt = null;
+      this.renderLobby();
+      this.createPanel.append(h('p.on-err', { text: russian(e) ?? 'Не удалось создать партию. Проверьте связь и попробуйте ещё раз' }));
+    }
+  }
+
+  async joinCoop(code: string) {
+    if (!this.transport) return;
+    this.cancelCoop();
+    const had = savedCoopGames(this.opts.store).some((s) => s.code === code);
+    const g = newCoopGame(this.transport, this.opts.store);
+    this.attachCoop(g);
+    this.joinErr.textContent = '';
+    this.joinStatus.hidden = false;
+    clear(this.joinStatus, h('span.on-dot.waiting'), h('div', null, h('b', { text: 'Подключение…' }), h('span', { text: `Вдвоём против Фишера · код ${code.toUpperCase()}` })));
+    try {
+      await g.join(code, this.name());
+    } catch (e) {
+      this.detachCoop();
+      this.coop = null;
+      this.joinStatus.hidden = true;
+      this.joinErr.textContent = russian(e) ?? 'Не удалось подключиться. Проверьте связь и попробуйте ещё раз';
+      return;
+    }
+    if (this.coop !== g) return;
+    // a game we already played in: straight to the board (no intro again)
+    if (had) return this.handoff();
+    const started = Date.now();
+    const check = () => {
+      if (this.coop !== g) return;
+      const st = g.getState();
+      if (st.partnerPresent || st.moves.length > 0 || st.teamColor) return;
+      if (st.hostMissing === false && !st.issue && Date.now() - started < SLOW_JOIN_MAX_MS) {
+        this.coopTimer = window.setTimeout(check, SLOW_JOIN_RECHECK_MS);
+        return;
+      }
+      this.detachCoop();
+      g.leave();
+      g.forget(code);
+      this.coop = null;
+      this.coopSt = null;
+      this.joinStatus.hidden = true;
+      this.joinErr.textContent =
+        st.issue ??
+        (st.hostMissing === false
+          ? 'Не удалось подключиться к партии: связь слишком медленная или нестабильная. Попробуйте ещё раз'
+          : 'Партия с таким кодом не найдена. Проверьте код или попросите новый');
+    };
+    this.coopTimer = window.setTimeout(check, NOT_FOUND_MS);
+  }
+
   private renderCreate() {
+    if (this.lobbyMode === 'fischer') return this.renderCoopCreate();
     const st = this.st;
     const g = this.g;
     if (g && st && st.role === 'host' && this.mode !== 'game') {
@@ -514,7 +825,7 @@ class OnlineView {
       this.joinBtn,
       this.joinErr,
       this.joinStatus,
-      h('p.on-hint', { text: '6 букв и цифр, регистр не важен' }),
+      h('p.on-hint', { text: '6 букв и цифр, регистр не важен. Режим партии задаёт тот, кто её создал' }),
       h(
         'ol.on-howto',
         null,
@@ -534,9 +845,15 @@ class OnlineView {
     if (st.issue) this.joinStatus.querySelector('div')?.append(h('span.on-issue', { role: 'alert', text: st.issue }));
   }
 
-  /** dev two-tab mode: tabs share localStorage, so each needs its own client id (memory store) */
+  /** dev two-tab mode: tabs share localStorage, so each needs its own client id (per-tab store) */
   useStore(s: KeyValueStore) {
     this.opts.store = s;
+  }
+
+  /** transport + store for the «Фишер» screen (resume by code) */
+  async env(): Promise<{ transport: RoomTransport | null; store: KeyValueStore }> {
+    await this.init();
+    return { transport: this.transport, store: this.opts.store };
   }
 
   setCode(code: string) {
@@ -831,6 +1148,7 @@ export function createOnlineScreen(): Screen {
     saveHistory: true,
   });
   mainView = main;
+  setCoopEnv(() => main.env());
 
   let demo: { el: HTMLElement; a: OnlineView; b: OnlineView } | null = null;
   const body = h('div.on-body', null, main.el);
@@ -862,7 +1180,8 @@ export function createOnlineScreen(): Screen {
     if (a.dataset.dev === 'demo') startDemo();
     else {
       tabsMode = true;
-      main.useStore(createMemoryStore());
+      // per-tab storage: each tab is its own player, and a reload keeps its seat
+      main.useStore(createStore('khod-tab:', 'session'));
       void main.init();
     }
   });
@@ -870,9 +1189,10 @@ export function createOnlineScreen(): Screen {
   return {
     el,
     show(params?: NavParams) {
+      if (params?.online?.mode) main.setLobbyMode(params.online.mode);
       void main.init().then(() => {
         const code = params?.online?.resume;
-        if (code) void main.join(code);
+        if (code) void main.join(code, 'game');
       });
     },
     onKey(e) {

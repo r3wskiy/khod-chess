@@ -7,7 +7,7 @@ import { GameHistory } from './core/history.ts';
 import { createStore, readJson, writeJson } from './core/storage.ts';
 import { Trainer } from './core/trainer.ts';
 
-export type ScreenId = 'menu' | 'bots' | 'online' | 'play' | 'review' | 'train' | 'progress';
+export type ScreenId = 'menu' | 'bots' | 'online' | 'play' | 'review' | 'train' | 'progress' | 'fischer';
 export type BoardTheme = 'malachite' | 'graphite' | 'birch';
 export type ThemePref = 'auto' | 'light' | 'dark';
 
@@ -192,9 +192,24 @@ export interface PlayRequest {
 export interface OnlineRequest {
   /** rejoin a saved game by code */
   resume?: string;
+  /** preselect a lobby mode card («Вдвоём против Фишера» / «Вдвоём за одним устройством») */
+  mode?: 'duel' | 'fischer' | 'local';
+}
+/** «Вдвоём против Фишера» (screens/fischer.ts) */
+export interface FischerRequest {
+  /** an online coop game created / joined in the lobby */
+  online?: import('./core/coop.ts').CoopGame;
+  /** both players just met: play the intro cutscene (the engine holder already holds the boss) */
+  intro?: { game: number; host: string; guest: string; teamColor: 'w' | 'b' };
+  /** a new game on one device */
+  local?: { color: 'w' | 'b' | 'random'; names: [string, string] };
+  /** rejoin a saved online coop game by code */
+  resume?: string;
+  /** continue the saved one-device game */
+  localResume?: boolean;
 }
 
-export type NavParams = { play?: PlayRequest; review?: ReviewRequest; online?: OnlineRequest };
+export type NavParams = { play?: PlayRequest; review?: ReviewRequest; online?: OnlineRequest; fischer?: FischerRequest };
 let navigator_: (id: ScreenId, params?: NavParams) => void = () => {};
 export function setNavigator(fn: typeof navigator_) {
   navigator_ = fn;

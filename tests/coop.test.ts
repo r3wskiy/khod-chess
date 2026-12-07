@@ -616,6 +616,30 @@ describe('CoopLocal', () => {
     expect(L2.getState()).toMatchObject({ game: 1, teamColor: 'w', turn: { kind: 'team', name: 'Игрок 2' } });
     L2.dispose();
   });
+
+  it('holdBoss (intro cutscene): held from bothConnected, the boss moves only after release', async () => {
+    const boss = stubBoss(['e2e4']);
+    const L = new CoopLocal({ boss, catalogue, store: createMemoryStore() });
+    L.on('bothConnected', () => L.holdBoss(true));
+    L.start({ color: 'b', names: ['Аня', 'Миша'] });
+    await settle(500);
+    expect(L.getState().moves).toEqual([]);
+    expect(L.getState().bossThinking).toBe(false);
+    expect(boss.calls).toBe(0);
+    L.holdBoss(false);
+    await settle(500);
+    expect(L.getState().moves).toEqual(['e2e4']);
+    expect(L.getState().turn).toMatchObject({ kind: 'team', name: 'Аня' });
+    // held while thinking: the job is dropped, release restarts it
+    expect(L.move('e7e5')).toBe('e5');
+    L.holdBoss(true);
+    await settle(500);
+    expect(L.getState().moves).toHaveLength(2);
+    L.holdBoss(false);
+    await settle(500);
+    expect(L.getState().moves).toHaveLength(3);
+    L.dispose();
+  });
 });
 
 // ---------------------------------------------------------------- boss.ts

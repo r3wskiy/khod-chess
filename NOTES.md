@@ -778,3 +778,65 @@ Exported for coop.ts (behaviour unchanged): `matchSeat` / `bindSeat` / `validSea
   1.2 s), movetime 200 still ≥ 1.2 s, Qxf7+?? classified as a blunder, a CoopLocal fool's-mate game vs the real engine
   ends 0-1 with a `loss` taunt.
 - Verification: `npx tsc --noEmit`, `npx vitest run` 339/339, `npm run build`, `npm run build:web`, `npm run test:boss`.
+
+## Round 5 — UI: «Вдвоём против Фишера» (`screens/fischer.ts`, `ui/fischer.ts`, `core/fischer-lines.ts`)
+
+### Entry points (all builds: artifact room, web/desktop multi transport p2p + relay)
+- Menu: prominent `.mn-boss` card above the tiles («Играть по сети» → online lobby in Fischer mode, «За одним
+  устройством» → lobby in one-device mode); the menu «Продолжить» card also offers a live / saved coop game (online
+  by code or one device), newest first among bot / online / coop.
+- Online lobby (`screens/online.ts`): mode cards (radiogroup) «Один на один · Вдвоём против Фишера · Вдвоём за одним
+  устройством». Fischer: create (team colour w/b/random) → code panel (`.on-code[data-coop]`), cancel; join = the
+  ordinary code field. **Codes carry their mode**: `generateCode(rnd, 'coop')` makes (sum of alphabet indices) % 8 == 0,
+  ordinary codes never are (`isCoopCode`), so the guest just types the code (an own saved ordinary game wins). A saved
+  unfinished coop game shows a «Продолжить» row (`[data-act=coop-resume]`). One device: names + colour, works offline.
+- `#dev-online` «две вкладки» now uses a per-tab `sessionStorage` store (`createStore('khod-tab:', 'session')`) so each
+  tab is its own player and a reload keeps its seat.
+- On `bothConnected` the lobby hands the `CoopGame` to the «fischer» screen (`go('fischer', {fischer: {online, intro}})`),
+  the engine holder calls `holdBoss(true)` at once. Resume by code: `{fischer: {resume}}` (transport/store from the
+  online screen via `setCoopEnv`); one device: `{fischer: {local: {color, names}}}` / `{localResume: true}`.
+
+### Game screen
+- Column: **mini-profile above the board** on desktop and phone (`BossProfile`: live portrait with 120 ms expression
+  cross-fade, name, title, strength chip, bubble slot with typing 28 ms/char ≤ 1.4 s, held 2.2 s + 45 ms/char,
+  quotes in «ёлочках» + «— цитата, 1972», disclaimer always visible; phone: 60 px strip, bubble overlays the board
+  top edge and is hidden while the end card is shown). Portrait click → «о персонаже» dialog. Board ring
+  (`--turn-c`: accent = me / partner avatar colour / gold = Fischer), turn pill under the board (`data-turn`
+  me | partner | boss), profile status («Фишер думает» with dots + gold ring / «Ждёт, пока сходит Аня» /
+  «Фишер ждёт хозяина партии»), out-of-turn click → illegal sound + pill shake, locked cursor.
+- Side: banners, move list (verdict badges on team plies only), team card (order «Вы → Миша → …», tiles with
+  «Ваш ход» / «Ходит сейчас» / «после Фишера» / «не в сети m:ss», presence dots), resign (confirm), code chip, path
+  badge, leave. No hints / undo / eval / draw offers. ←/→/Home/End browse, F flips.
+- Taunts: the engine holder's catalogue `fischerCatalogue()` (core event → FischerEvent mapping from NOTES «Round 5 core»;
+  resign → `team_losing`), good/inaccuracy silent 50 %, genuine quotes via `FISCHER_QUOTE_HOOKS` at most once per
+  16 plies, **only `confidence: 'primary'`** (`SHOWN_QUOTES`; `q-war` «Шахматы — это война…» is never said, and
+  `resolveTaunt` returns null for it even if published by a modified client). All clients render the published id →
+  identical text; expressions per `FISCHER_REACTION`; `{a}/{b}/{p}` names filled locally (`p` = author of the ply).
+- Cutscene (`Cutscene`, 8.4 s timeline `CUT_T` per DESIGN.md): spotlight, portrait rise, name card, typed genuine
+  quote (`FISCHER_CUTSCENE_QUOTE_ID`), smug, challenge line (the host's published `start` taunt, arrives later on the
+  guest → `setDare`), team names, mini board assembles from Fischer's side, portrait FLIPs into the profile. Skip:
+  button / Esc / Enter / Space / tap after 1 s / a team move arrives (300 ms exit). Reduced motion: static card with
+  «Начать · 6» countdown + disclaimer. Rematch: 1.5 s name card. Shown on `bothConnected` (online, once per game per
+  client — not after a reload) / at start (local); the engine holder holds the boss until `onDone`.
+- End: overlay card on the board — win (gold trophy «★ Победа над чемпионом», 28 confetti pieces, none under reduced
+  motion), loss («Мат · N-й ход» / «Команда сдалась», team's best move with its author, blunder count), draw; final
+  line quoted; Реванш (online: «Ждём напарника…» / «Принять реванш», disabled while the partner is offline),
+  «Разобрать партию» (review with the history record id), «В меню»; backdrop click / Esc → look at the board, a
+  compact result block stays in the side column. History rows (mode coop / coop-local) show «Фишер» (+ gold ★ for a win).
+- Takeover: partner gone ≥ `takeoverMs` → banner «Аня не в сети · Играть за двоих» (`[data-act=takeover]`), then
+  «Вы играете за двоих»; the boss's holder gone → `[data-banner=boss-waiting]` «Фишер ждёт хозяина партии».
+- Test hook: `window.__khodFischerTest = { movetime, minDelayMs, script: [uci…], takeoverMs, slowMs }` (scripted boss
+  moves while legal, then Stockfish). `CoopLocal.holdBoss(on)` added (unit test).
+
+### Tests
+- `tests/fischer-lines.test.ts` (mapping, never an attributed quote, quote gap, resolve, code classes) +
+  `coop.test.ts` CoopLocal.holdBoss.
+- `tests/e2e/fischer-ui.mjs` (`ONLY=local,tabs,relay`): local flow (menu → setup → cutscene typed quote, Enter skip →
+  turn alternation → scripted boss → mate → win card + confetti + history coop-local → rematch name card, colours swap
+  → resign → loss → review → progress ★), reduced-motion phone dark (static card, reload mid-game → «Продолжить», real
+  engine mates the team, no confetti); artifact `#dev-online` host (desktop dark) + guest (phone dark): cutscene once on
+  both, Esc / button skip, turn order enforced, identical bubbles, guest reload → no second cutscene, takeover → host
+  mates alone → history coop + review; web build over local relay brokers (desktop light + phone light): code typed in
+  the ordinary join field, Space skip, identical taunts, path «через ретранслятор», host closes while Fischer is to move
+  → «Фишер ждёт хозяина партии» → host returns via the menu → Fischer moves. Profile-above-board checked at 1400×900
+  and 390×844 in light and dark. Screenshots → `/mnt/project-files/chess/screenshots/round5-ui/`.

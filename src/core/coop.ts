@@ -678,7 +678,7 @@ export class CoopGame extends Emitter<CoopEvents> {
   /** Create a game as host (runs the boss). Returns the code. */
   async create(opts: { name: string; color?: Color | 'random'; code?: string }): Promise<string> {
     if (!this.boss) throw new Error('Движок недоступен — Фишер не может играть');
-    const code = opts.code ? normalizeCode(opts.code) : generateCode();
+    const code = opts.code ? normalizeCode(opts.code) : generateCode(secureRandom, 'coop');
     if (!code) throw new Error('Неверный код партии');
     this.reset(code);
     this.role = 'host';
@@ -692,7 +692,7 @@ export class CoopGame extends Emitter<CoopEvents> {
         break;
       } catch (e) {
         if (!(e instanceof Error && e.name === 'RoomTakenError') || opts.code || attempt >= 4) throw e;
-        this.code = generateCode();
+        this.code = generateCode(secureRandom, 'coop');
         this.left = false;
       }
     }
@@ -1941,6 +1941,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
   private slowTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
+  private held = false;
   private c = new Chess();
 
   constructor(opts: CoopLocalOptions) {
@@ -1989,6 +1990,19 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
   dispose() {
     this.disposed = true;
     this.stopBoss();
+  }
+  /** Hold the boss (the intro cutscene); releasing it lets the boss move if it is its turn. */
+  holdBoss(on: boolean) {
+    if (this.held === on) return;
+    this.held = on;
+    if (on) {
+      if (this.job) {
+        this.job.ac.abort();
+        this.job = null;
+        this.emit('bossThinking', false);
+        this.emitChange();
+      }
+    } else this.step();
   }
 
   teamColor(): Color {
@@ -2118,7 +2132,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
         this.slowTimer = setTimeout(() => {
           if (this.moves.length === n && !this.result) this.say('slow', null, turn.name), this.emitChange();
         }, this.slowMs);
-    } else if (turn?.kind === 'boss' && !this.job) void this.bossTurn();
+    } else if (turn?.kind === 'boss' && !this.job && !this.held) void this.bossTurn();
     this.persist();
     this.emitChange();
   }

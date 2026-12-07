@@ -19,6 +19,7 @@ import { getDesktop } from './core/platform.ts';
 import { initPwa } from './pwa.ts';
 import { STANDALONE } from './target.ts';
 import { createBotsScreen } from './screens/bots.ts';
+import { createFischerScreen } from './screens/fischer.ts';
 import { createMenuScreen } from './screens/menu.ts';
 import { createOnlineScreen } from './screens/online.ts';
 import { createPlayScreen } from './screens/play.ts';
@@ -48,6 +49,7 @@ const screens: Record<ScreenId, Screen> = {
   review: createReviewScreen(),
   train: createTrainScreen(),
   progress: createProgressScreen(),
+  fischer: createFischerScreen(),
 };
 
 // ---------------------------------------------------------------- dialogs
@@ -187,7 +189,7 @@ function show(id: ScreenId, params?: NavParams) {
   }
   current = id;
   screens[id].el.hidden = false;
-  const tabId = id === 'bots' || id === 'online' ? 'menu' : id;
+  const tabId = id === 'bots' || id === 'online' ? 'menu' : id === 'fischer' ? 'play' : id;
   for (const a of tabLinks) {
     if (a.dataset.tab === tabId) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');

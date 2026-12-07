@@ -137,7 +137,9 @@ export function createProgressScreen(): Screen {
       null,
       h('td', { text: fmtDate(g.date) }),
       h('td', null, h('span.mono', { text: resultText(g.result) }), ' ', h(`span.res.res-${o}`, { text: label })),
-      h('td.num', { text: g.level ? String(g.level) : '—' }),
+      g.mode
+        ? h('td.num', { title: g.mode === 'coop' ? 'Вдвоём против Фишера' : 'Вдвоём против Фишера, одно устройство' }, o === 'win' ? h('span.fi-star', { text: '★ ' }) : null, h('span.fi-hist', { text: 'Фишер' }))
+        : h('td.num', { text: g.level ? String(g.level) : '—' }),
       h('td.num.mono', { text: g.accuracy == null ? '—' : g.accuracy.toFixed(1) }),
       h('td.act', null, h('button.btn-ghost', { type: 'button', text: 'Разбор', onclick: open })),
     );

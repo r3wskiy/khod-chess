@@ -21,11 +21,11 @@ export function createMemoryStore(): KeyValueStore {
   };
 }
 
-/** localStorage when usable, else memory. Individual write failures (quota) are swallowed into the memory mirror. */
-export function createStore(prefix = 'khod:'): KeyValueStore {
+/** localStorage (or sessionStorage: per tab, survives a reload) when usable, else memory. Individual write failures (quota) are swallowed into the memory mirror. */
+export function createStore(prefix = 'khod:', kind: 'local' | 'session' = 'local'): KeyValueStore {
   let ls: Storage | null = null;
   try {
-    const candidate = (globalThis as { localStorage?: Storage }).localStorage;
+    const candidate = kind === 'session' ? (globalThis as { sessionStorage?: Storage }).sessionStorage : (globalThis as { localStorage?: Storage }).localStorage;
     if (candidate) {
       const probe = prefix + '__probe__';
       candidate.setItem(probe, '1');

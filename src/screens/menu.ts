@@ -9,6 +9,8 @@ import { readJson } from '../core/storage.ts';
 import { isSavedOver } from '../core/online.ts';
 import { activeOnlineSummary } from './online.ts';
 import { readSavedBotGame } from './play.ts';
+import { coopContinue } from './fischer.ts';
+import { portrait } from '../ui/fischer.ts';
 import { clear, h, icon, plural } from '../ui/dom.ts';
 import { avatar, botFor, botIcon, fmtClock, miniBoard } from '../ui/widgets.ts';
 
@@ -128,6 +130,21 @@ function onlineContinue(): ContinueInfo | null {
   return null;
 }
 
+function fischerContinue(): ContinueInfo | null {
+  const c = coopContinue();
+  if (!c) return null;
+  return {
+    fen: c.fen,
+    lastMove: c.lastMove,
+    orientation: c.orientation,
+    title: c.title,
+    iconEl: portrait('neutral', true),
+    meta: [c.meta],
+    savedAt: c.savedAt,
+    go: c.go,
+  };
+}
+
 export function createMenuScreen(): Screen {
   const hello = h('h1');
   const cont = h('div.panel.mn-continue', { hidden: true });
@@ -143,6 +160,19 @@ export function createMenuScreen(): Screen {
       typeof sub === 'string' ? h('span.mn-sub', { text: sub }) : sub,
       extra ?? null,
     );
+  // round 5: the prominent «Вдвоём против Фишера» card
+  const bossCard = h(
+    'section.mn-boss',
+    { 'data-tile': 'fischer', 'aria-label': 'Вдвоём против Фишера' },
+    portrait('smug'),
+    h('div', null, h('h2', null, 'Вдвоём против Фишера', h('span.fi-new', { text: '2 на 1' })), h('p', { text: 'Вы и друг ходите по очереди против чемпиона мира. По коду через интернет или за одним устройством.' })),
+    h(
+      'div.mn-boss-acts',
+      null,
+      h('button.fi-gold', { type: 'button', 'data-act': 'fischer-online', text: 'Играть по сети', onclick: () => go('online', { online: { mode: 'fischer' } }) }),
+      h('button', { type: 'button', 'data-act': 'fischer-local', text: 'За одним устройством', onclick: () => go('online', { online: { mode: 'local' } }) }),
+    ),
+  );
   const stack = h('span.mn-stack', { 'aria-hidden': 'true' }, ...BOTS.map((b) => botIcon(b.level)));
   const tiles = h(
     'div.mn-tiles',
@@ -223,15 +253,15 @@ export function createMenuScreen(): Screen {
     null,
     h('div.mn-hello', null, hello, h('p', { text: 'Шахматы, которые учат на ваших ошибках' })),
     cont,
+    bossCard,
     tiles,
     foot,
   );
 
   let current: ContinueInfo | null = null;
   function renderContinue() {
-    const a = botContinue();
-    const b = onlineContinue();
-    current = a && b ? (b.savedAt > a.savedAt ? b : a) : (a ?? b);
+    const cands = [botContinue(), onlineContinue(), fischerContinue()].filter((x): x is ContinueInfo => !!x);
+    current = cands.sort((x, y) => y.savedAt - x.savedAt)[0] ?? null;
     cont.hidden = !current;
     if (!current) return;
     const c = current;
