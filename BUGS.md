@@ -358,3 +358,149 @@ Screenshots: `/mnt/project-files/chess/screenshots/tester-round2/` (`SHOTS` env 
   online lobby/waiting, settings dialog — no horizontal overflow, dialog fits; no console errors or warnings in any
   script.
 - **Regression**: vitest 221/221 and all 8 earlier e2e scripts pass.
+
+## Round 3 — standalone web build, P2P online, desktop app, CI (chess-tester)
+
+Builds under test: `npm run build:web` → `dist-web/` and `dist-web-local/` (`VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000`),
+served under `/khod-chess/` (GitHub Pages-like: `max-age=600`, HTML `no-cache`), local PeerServer on 127.0.0.1:9000
+(the sandbox proxy blocks 0.peerjs.com); `npm run build` → `dist/` (artifact); `desktop/out/Khod-1.0.0-linux-x86_64.AppImage`.
+
+Summary round 3: **0 critical, 3 major, 4 minor, 1 trivial** (BUG-023…BUG-030, 8 bugs).
+
+### How to run (round 3)
+
+```
+VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 npx vite build --mode web --outDir dist-web-local
+npm run build                                    # artifact (checked by tester-r3-p2p «art»)
+node tests/e2e/tester-r3-web.mjs                 # PWA / sub-path / SW / manifest / install button
+node tests/e2e/tester-r3-p2p.mjs                 # P2P: malicious peer, signalling down, host/guest leave, slow net, collision
+ONLY=g3 node tests/e2e/tester-r3-p2p.mjs         # one group (art, g1…g6)
+xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build it first: cd desktop && npm run dist:linux)
+```
+
+### BUG-023 · major · Offline after the first visit: the engine is unavailable (the wasm is never cached on the first visit)
+- **Steps:** fresh profile → open the site (e.g. `/khod-chess/`), go to «Игра», play a move against the bot (engine
+  loads), wait until the service worker is active; go offline; reload; «Игра».
+- **Expected:** the app works offline after the first visit including Stockfish (the install button even promises «Своё
+  окно, работает без интернета»; NOTES: «the 7 MB wasm is cached on first use»).
+- **Actual:** «Движок недоступен. Можно играть вдвоём…»; console `WASM streaming failed: TypeError: Failed to fetch` and an
+  uncaught `Failed to fetch` pageerror. The SW registers on `load` and the engine worker is created before `clients.claim()`,
+  so the worker (and its wasm fetch) is not controlled; `stockfish-18-lite-single.wasm` lands in no cache. Only a
+  *second* online visit caches it (that is why `p2p-online.mjs`, which reloads before going offline, passes).
+  Screenshot `tester-round3/web-BUG-023-offline-engine-unavailable.png`.
+- **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-023 …»)
+
+### BUG-024 · minor · Opening any non-HTML file of the site replaces the offline start page
+- **Steps:** visit the site (SW active), then open `/khod-chess/manifest.webmanifest` (or an icon, `sw.js`,
+  `engine/Copying.txt`…) in the tab; later, offline, open `/khod-chess/`.
+- **Expected:** the app.
+- **Actual:** the raw manifest JSON. The SW's network-first navigation handler stores *every* successful navigation
+  response under the shell key `./` (`c.put(scopeUrl('./'), res.clone())`) without checking that it is the app's HTML.
+  Screenshot `tester-round3/web-BUG-024-offline-shell-is-manifest.png`.
+- **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-024 …»)
+
+### BUG-025 · minor · Runtime cache is never pruned: every deploy leaves old hashed assets behind forever
+- **Steps:** visit build A; deploy B; reload (new assets are fetched through the old SW into `khod-runtime-v1`); close
+  tabs (B activates); deploy C; same.
+- **Expected:** on activate the new SW drops runtime entries that belong to old builds (the code comment in `activate`
+  even says «drop runtime entries the new shell already has»), so storage stays bounded and a same-named engine file
+  (`stockfish-18-lite-single.wasm`) is refreshed when the engine is updated.
+- **Actual:** nothing is deleted from `khod-runtime-v1`; B's CSS is still there after C is active (the code for the
+  comment is missing). A wasm cached once is served cache-first forever, even if a later build ships a different file
+  under the same name next to a new loader.
+- **Test:** `tests/e2e/tester-r3-web.mjs` («BUG-025 …»)
+
+### BUG-026 · major · Host leaves for good: the guest sees «Нет связи — Переподключение…» forever and can never win on time
+- **Steps:** host creates a 3+2 game, guest joins, 1.e4 e5 (host to move); the host closes the tab for good. Wait 30 s;
+  then let the host's clock run out (test fast-forwards the guest's clock by 3 min 20 s).
+- **Expected:** as in the artifact (and as the host sees when the guest leaves, checked in g4): «Соперник отключился ·
+  Ждём переподключения…», the absent host's clock keeps running and the guest wins on time («Победа — время истекло»).
+- **Actual:** the hub (= host) disappears, so the guest's transport is `connected() = false` → status `offline` →
+  banner «Нет связи · Переподключение…» (suggests the guest's own internet is broken; it is fine). `tick()` only claims a
+  flag while `connectedFlag` is true, so the game never ends: the guest is stuck with an unfinished game forever.
+  Screenshots `tester-round3/p2p-BUG-026-guest-after-host-left.png`, `p2p-BUG-026-no-win-on-time.png`.
+- **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g3, «BUG-026 …»)
+
+### BUG-027 · major · One member can cut every other player/spectator off the hub with a single 16 KB presence
+- **Steps:** any peer with the code joins (completes the handshake with its own key — any spectator can) and sends
+  `{t:'p', presence:{junk:'z'.repeat(≈16230)}, at}` (JSON ≈ 16 240 chars).
+- **Expected:** an oversized presence is rejected or not relayed; other members are not affected.
+- **Actual:** `parseWire` accepts presences up to `MAX_MESSAGE_CHARS = 16384` chars, but PeerJS's JSON channel refuses
+  any message ≥ `chunkedMTU = 16300` bytes. The hub's relay `{t:'rel', peer, presence, at}` is ~30 bytes bigger than the
+  incoming `p`, so `send` emits `error: message-too-big` → `onLinkClosed` → the hub drops the guest's and spectator's
+  links. On reconnect `authed()` sends the stored presence again → dropped again: guest and spectator show «Нет связи ·
+  Переподключение…» until the attacker leaves. (Cyrillic text is 2 bytes/char in UTF-8 — the limit is in chars, the MTU in
+  bytes.) Screenshot `tester-round3/p2p-BUG-027-guest-cut-off.png`.
+- **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-027 …»)
+
+### BUG-028 · minor · Unauthenticated links are never dropped if they send `hb`; 32 of them lock everyone else out
+- **Steps:** a raw PeerJS client opens data connections to `khod-<code>` and never sends `hi`, only `{t:'hb'}` every 2 s;
+  it re-opens a link whenever one is closed (34 in total). Wait 25 s. A new spectator enters the code.
+- **Expected:** «unauthenticated links dropped after 15 s» (NOTES) — pending links are closed regardless of traffic; the
+  member cap counts authenticated members only (or pending links have their own small cap).
+- **Actual:** `adopt()` updates `lastRx` on *any* data incl. `hb`, and `heartbeat()` drops pending links by `lastRx`, so
+  they live forever; `links.size + pending.size >= 32` refuses every new connection. 30 links still open after 25 s; the
+  new spectator gets «Не удалось соединиться: возможно, сеть блокирует прямые соединения…» (wrong: the network is fine).
+  A player whose link drops must race the attacker for a freed slot. Screenshot `tester-round3/p2p-BUG-028-locked-out.png`.
+- **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-028 …»)
+
+### BUG-029 · minor · No rate limit on presence: one member's flood delays everyone's moves by ~8 s
+- **Steps:** an authenticated member sends 3000 small `p` messages in a burst; the guest then moves.
+- **Expected:** the move reaches the host in about the usual time (~120 ms here); a member publishing faster than a few
+  updates per second is throttled/coalesced or dropped.
+- **Actual:** the host gets the move after 7.5–8.3 s: every `p` runs `firePeers()` (a full OnlineGame sync) and is relayed
+  to every other member (amplification ×N). Spectators lag the same way.
+- **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-029 …»)
+
+### BUG-030 · trivial · A JSON `null` from any peer throws an uncaught TypeError in the host page
+- **Steps:** before any handshake, a raw client sends `null` (also works with other junk) on a JSON data connection to the hub.
+- **Expected:** ignored (as `parseWire` would).
+- **Actual:** PeerJS's JSON channel reads `deserializedData["__peerData"]` before the app sees the message →
+  `pageerror: Cannot read properties of null (reading '__peerData')` on every such message (error-reporting noise;
+  anyone who can reach the hub id can spam it). Needs a guard outside PeerJS (e.g. `serialization: 'raw'` + own
+  `JSON.parse`, or rejecting connections whose `serialization` is not the expected one — a peer may also pick
+  `binary`, which the hub accepts today).
+- **Test:** `tests/e2e/tester-r3-p2p.mjs` (group g1, «BUG-030 …»)
+
+## Round 3 — checked and passing
+
+- **Web build under `/khod-chess/`** (`tester-r3-web.mjs`): menu in ~250 ms, no `window.claude`, every tile/tab opens
+  at once, online lobby ready in < 100 ms; nothing requested outside the sub-path and no external host (fonts Onest +
+  JetBrains Mono from the site, also offline); manifest: relative `id/start_url/scope` resolve to the sub-path, standalone,
+  `lang: ru`, icons 192/512 any + 512 maskable exist with the declared sizes/type, maskable is full-bleed;
+  apple-touch-icon and theme-color; SW scope = `/khod-chess/`, a page outside it is not controlled; offline reload shows
+  the app, fonts and the P2P lobby; update flow: the next reload after a deploy serves the new index (network-first),
+  the new SW waits while old tabs are open, takes over after they close and deletes the old shell; offline after the
+  update serves the new build; install button hidden without `beforeinstallprompt`, shown after it (mini-infobar
+  suppressed), `prompt()` once on click, hidden after use and after `appinstalled`.
+- **P2P** (`tester-r3-p2p.mjs`, real WebRTC between contexts): before the handshake only `hi` is answered; a client
+  claiming the guest's public key with a forged or replayed proof is disconnected and never gets the game; an
+  authenticated member replaying/forging the guest's presence, sending `rel/gone`, a 1 MB message over a `binary`
+  connection or ArrayBuffers does not disturb the game (host still plays Борис, no false result); 30 rapid plies in ~3.4 s
+  with identical move lists; signalling server killed mid-game → moves keep flowing over the data channels for 15+ s with
+  no banners, server back → hub re-registers, reloaded guest rejoins; create/join with the server down → «Не удалось
+  связаться с сервером соединений…» (not «не найдена»); guest leaves for good → host sees «Соперник отключился» and wins on
+  time; «Slow 3G» signalling + 250 ± 100 ms data-channel latency: join in ~11.6 s, 12 plies, no false «отключился»; code
+  collision → a fresh code, no error. Existing `p2p-online.mjs` (spectator, both reloads, mate, history, wrong code,
+  offline after a reload) passes. Note: at ~1.2 s one-way latency the join takes > 15 s and shows «Партия с таким кодом
+  не найдена» although the game exists (the 15 s timer) — extreme network, not filed.
+- **Artifact build** `dist/`: one JS chunk, no PeerJS/WebRTC, no SW/manifest, platform `room` path; all round-1/2 e2e
+  scripts pass on it (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied,
+  tester-r2-board, tester-r2-menu, tester-r2-online, visual); vitest 288/288.
+- **Desktop** (`electron-smoke.mjs` dev build + `tester-r3-electron.mjs` packaged AppImage): the AppImage itself starts
+  (`APPIMAGE_EXTRACT_AND_RUN`) on `app://khod/index.html`; desktop entry Name=Ход, Categories=Game, icon in `.DirIcon` and
+  hicolor 256/512, window WM_CLASS `khod/Khod` matches `StartupWMClass=khod`; packaged app ignores `KHOD_WEB_DIR` /
+  `KHOD_SIGNAL_ORIGINS`; 1360×900 (clamped to the work area), minimum 380×560 enforced; no menu bar on Linux; Ctrl+Shift+I,
+  F12, Ctrl+Shift+J do not open devtools; `target=_blank` → `shell.openExternal`, no new window; navigation to
+  https/file blocked in the window (http(s) handed to the browser, file:/javascript:/smb: never); `window.open` denied;
+  no file outside `web/` via `app://` (`..`, `%2e%2e`, `..%2f`); CSP header present, injected inline script blocked;
+  notification/microphone/geolocation denied; a second instance exits and the first window stays the only one.
+- **CI**: `actionlint` 1.7.12 — no findings on both workflows; every referenced action major exists as a tag
+  (`git ls-remote`: checkout v7, setup-node v7, configure-pages v6, upload-pages-artifact v5, deploy-pages v5,
+  upload-artifact v7, download-artifact v8, softprops/action-gh-release v3); pages: `pages: write` + `id-token: write`,
+  concurrency `pages` without cancel, artifact path `dist-web`; release: tag `v*`, 3-OS matrix with unique
+  `installer-<os>` artifacts merged by `pattern`, `CSC_IDENTITY_AUTO_DISCOVERY=false` + mac `identity: null`,
+  `--publish never` (no GH_TOKEN needed; the release step uses the default `github.token` with `contents: write`).
+  Simulated in a clean clone: `npm ci` → vitest → `build:web` gives a byte-identical `dist-web/`; `npm version 1.2.3` in
+  desktop keeps `npm ci` working; `electron-builder --linux AppImage --publish never` with CI tag env → `Khod-1.2.3-linux-x86_64.AppImage`.
+  Nit: the release `build` job inherits `contents: write` (only the `release` job needs it).
