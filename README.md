@@ -13,7 +13,7 @@
 
 ## Сайт
 
-**https://&lt;пользователь&gt;.github.io/&lt;репозиторий&gt;/** — откройте в браузере (Chrome, Edge, Firefox, Safari).
+**[r3wskiy.github.io/khod-chess](https://r3wskiy.github.io/khod-chess/)** — откройте в браузере (Chrome, Edge, Firefox, Safari).
 
 После первого открытия сайт работает и без интернета (кроме игры по сети). В Chrome и Edge можно нажать
 «Установить приложение» в меню «Хода» — появится отдельное окно и значок.
