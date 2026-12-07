@@ -20,14 +20,9 @@ jobs:
         include:
           - os: windows-latest
             target: --win nsis
-          - os: macos-latest
-            target: --mac dmg
-            optional: true
           - os: ubuntu-latest
             target: --linux AppImage
     runs-on: ${{ matrix.os }}
-    # macOS runners are often short on capacity: a missing dmg must not hold back the Windows/Linux release
-    continue-on-error: ${{ matrix.optional == true }}
     timeout-minutes: 60
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -68,6 +63,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write # only this job publishes the release
+    outputs:
+      tag: ${{ steps.tag.outputs.name }}
     steps:
       - uses: actions/checkout@v7
       - name: Release tag
@@ -88,3 +85,42 @@ jobs:
           name: Ход ${{ steps.tag.outputs.name }}
           files: installers/*
           generate_release_notes: true
+
+  # macOS runners are often short on capacity: the dmg is added to the same release afterwards,
+  # so the Windows and Linux installers never wait for it.
+  mac:
+    needs: release
+    if: ${{ needs.release.result == 'success' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+      - run: npm ci
+      - run: npm run build:web
+      - name: Version from the tag
+        working-directory: desktop
+        shell: bash
+        run: npm version --no-git-tag-version --allow-same-version "${TAG#v}"
+        env:
+          TAG: ${{ needs.release.outputs.tag }}
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run prepare-web
+        working-directory: desktop
+      - run: npx electron-builder --mac dmg --publish never
+        working-directory: desktop
+      - uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.release.outputs.tag }}
+          files: desktop/out/*.dmg
