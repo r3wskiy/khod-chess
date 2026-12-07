@@ -516,3 +516,143 @@ xvfb-run -a node tests/e2e/tester-r3-electron.mjs   # packaged AppImage (build i
   desktop keeps `npm ci` working; `electron-builder --linux AppImage --publish never` with CI tag env → `Khod-1.2.3-linux-x86_64.AppImage`.
   Nit: the release `build` job inherits `contents: write` (only the `release` job needs it). *(Programmer: fixed —
   workflow default `contents: read`, `contents: write` only on the `release` job.)*
+
+## Round 5 — «Вдвоём против Фишера» (chess-tester)
+
+Builds under test: `npm run build` → `dist/` (artifact, `#dev-online` «две вкладки»), `npm run build:e2e` →
+`dist-web-relay/` (local MQTT brokers); Chromium 1243 at 1400×900 and 390×844, light + dark, reduced motion;
+real Stockfish 18 lite in Node for the boss. Core over `FakeRoomHub` (vitest, fake timers).
+
+Summary round 5: **0 critical, 0 major, 8 minor, 3 trivial** (BUG-031…BUG-041, 11 bugs).
+
+### How to run (round 5)
+
+```
+npx vitest run tests/coop-tester.test.ts          # protocol edge cases (3 bug tests fail until fixed)
+node tests/boss-tester.node.mjs                   # real engine: full strength after weak jobs, movetime, mates, abort
+npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,end,online), screenshots → tester-round5/
+```
+
+### BUG-031 · minor · Engine hand-over back to the host: the same team move is taunted twice
+- **Steps:** host gone → guest `takeOver()` (guest's engine plays Fischer) → guest makes a move; the guest's engine
+  has already classified it and published a taunt, its search is still running → the host comes back.
+- **Expected:** one reaction per team ply (NOTES: «reacts to the team move first … once per ply»), whoever computes.
+- **Actual:** the resume epoch moves the engine to the host, whose `reacted` is from before the absence → it classifies
+  ply 5 again and publishes a second line (`move.c` from the guest's engine, then `move.a` from the host): two bubbles
+  for one move on both screens. (`reacted` should follow the published taunts / verdicts, e.g. `tn.ply` ≥ n ⇒ reacted.)
+- **Test:** `tests/coop-tester.test.ts` «host returns while the guest's engine is thinking for the boss…»
+
+### BUG-032 · trivial · Quote gap («не чаще раза в 8 ходов») resets when the host reloads
+- **Steps:** `fischerCatalogue` says a quote at ply 1; the host reloads; the team keeps playing «best» moves.
+- **Expected:** next genuine quote ≥ 16 plies later.
+- **Actual:** quotes at plies 1, 13, 29 — the catalogue's `lastQuote` lives in a closure and is not restored after
+  the reload; only the «not in the last 5 ids» rule remains (≈ 10 plies). Could derive the last quote ply from
+  `recentIds`/persisted taunts.
+- **Test:** `tests/coop-tester.test.ts` «quote gap survives a host reload»
+
+### BUG-033 · trivial · `winning`/`losing` swing lines far more often than DESIGN allows
+- **Steps:** evaluation oscillates 80 % ↔ 50 % team win between team moves (stub classification).
+- **Expected:** DESIGN «team_winning / team_losing … не чаще раза в 10 ходов».
+- **Actual:** swing taunts at plies 1, 5, 9, 13 … (every second team move) — only the 70/55 hysteresis limits them.
+- **Test:** `tests/coop-tester.test.ts` «winning/losing swings are not taunted more often than once per 10 moves»
+
+### BUG-034 · minor · Cutscene dialog does not take keyboard focus; Tab reaches the game behind it
+- **Steps:** start a game (animated scene or the reduced-motion static card); press Tab.
+- **Expected:** `role=dialog aria-modal=true` → focus moves into it («Пропустить» / «Начать · 6»), Tab stays inside,
+  focus goes to the game when it ends. A keyboard / screen-reader user on the static card expects «Начать» focused.
+- **Actual:** focus stays on `<body>` (the lobby button that had it was removed); Tab walks into the board / side
+  column behind the overlay; after the scene focus is on `<body>`. (Esc/Enter/Space still work via the window listener.)
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (cut) «keyboard focus moves into it», «Tab stays inside», «static card: «Начать» button has focus»
+
+### BUG-035 · minor · Desktop: a two-line quote bubble grows the profile and pushes the board down (pill off-screen at 1400×900)
+- **Steps:** 1400×900; a quote with its «— цитата» line (e.g. `q-tactics-flow`, `q-ego`) or any 55+ character line.
+- **Expected:** DESIGN «слот пузыря min-height … зарезервирован, раскладка не прыгает».
+- **Actual:** the bubble is ~80 px high in a 56 px slot → the profile grows, the board jumps 12 px down and back when the
+  bubble leaves; the turn pill under the board ends at y≈907 (cut off). Screenshot `tester-round5/bubble-longest-quote-desktop-light.png`.
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «longest quote bubble does not push the board»
+
+### BUG-036 · minor · Phone: the bubble over the board's top ranks swallows taps on those squares
+- **Steps:** 390×844; a line appears (shown ~5–6 s, Fischer replies after ~2.5–3.7 s); on the team's turn tap a
+  square in Fischer's two back ranks (e.g. to capture on f7).
+- **Expected:** the move goes through (the bubble is decoration; DESIGN: tap hides it).
+- **Actual:** the bubble (`pointer-events: auto`) covers 1.4 ranks (longest line) / 1.8 ranks (quote + source);
+  the tap only hides the bubble, the square is not selected — the move is lost and has to be repeated. Fix e.g.:
+  `pointer-events: none` on phone, or hide the bubble when the team's turn starts.
+  Screenshot `tester-round5/bubble-longest-quote-phone-light.png`.
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «squares under the … bubble still take taps»
+
+### BUG-037 · minor · Phone: no visible feedback for an out-of-turn move
+- **Steps:** 390×844; while Fischer (or the partner) is to move, tap a team piece and a target square.
+- **Expected:** DESIGN «звук illegal, пилюля трясётся»; something visible on phone.
+- **Actual:** the turn pill is `display: none` under 700 px, so its shake is invisible; the cursor hint does not exist on
+  touch; with sound off nothing happens at all. (Shake the team card / the active tile instead on phone.)
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (layout) «phone-…: visible feedback for an out-of-turn move»
+
+### BUG-038 · trivial · Resign before the first move: «Команда сдалась · 0-й ход»
+- **Steps:** one device (or online), team white, resign right after the cutscene.
+- **Expected:** «Команда сдалась» (no move number) or «1-й ход».
+- **Actual:** `moveNo = floor((n-1)/2)+1` with n = 0 → «0-й ход». Screenshot `tester-round5/end-resign-ply0-desktop-dark.png`.
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (end) «resign before the first move»
+
+### BUG-039 · minor · Online resign: nobody is told who resigned
+- **Steps:** online; the guest (Миша) resigns while it is the host's turn.
+- **Expected:** DESIGN «решает тот, кто нажал … видно обоим: «Аня сдала партию»» / «Сдача: «Аня сдала партию» вместо eyebrow».
+- **Actual:** both see «Команда сдалась · 2-й ход»; the host just gets a loss card without knowing the partner gave up.
+  (The core knows it: the resigning seat's presence carries `resign`.)
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (online) «host's end card says who resigned»
+
+### BUG-040 · minor · After a rematch the start line is a bubble on the guest only (taunts not identical)
+- **Steps:** online; finish a game, rematch (host asks, guest accepts).
+- **Expected:** identical bubbles on both (the start line inside the 1.5 s rematch card on both, or as a bubble on both).
+- **Actual:** the host's intro consumes the `start` taunt (`lastTaunt`); on the guest it arrives after the 1.5 s card
+  closed → shown as a bubble there only (host bubbles: 3, guest: 4, extra `start-6`). Same race in game 0 when the guest
+  skips the scene before the host's start line arrives.
+- **Test:** `tests/e2e/tester-r5-fischer.mjs` (online) «taunt bubbles identical»
+
+### BUG-041 · trivial · PGN name of the boss differs from the design
+- DESIGN `FISCHER_PROFILE.pgnName` = «Stockfish 18 («Бобби Фишер», полная сила)» («имя движка оставить честным»);
+  `coopPgn` writes «Фишер (Stockfish 18)». Not wrong, just not the agreed tag.
+- **Test:** `tests/coop-tester.test.ts` «the boss tag is the design's honest engine name»
+
+## Round 5 — checked and passing
+
+- **Protocol** (`tests/coop-tester.test.ts`, 32 tests, 4 are the bug tests above): en passant by the guest, castling by
+  the host, Fischer's promotion, the guest's capture-promotion with check — identical SANs/events on both, `castle` /
+  `check` reactions; a promotion move without a piece is refused, under-promotion goes through; stalemate, insufficient
+  material, threefold and 50-move draws (team w and b, ended by a team move or by Fischer): `1/2-1/2` on both, one
+  gameover and one history record each, `draw` taunt, no move after the end; host resigns while Fischer thinks (job
+  aborted, result at that ply), guest resigns on the host's turn; reloads: host during Fischer's search (one move, one
+  taunt), guest right after its own move (move survives), both during Fischer's turn (guest back first → boss-waiting →
+  host back → one move), host during the intro (boss not held forever), host before the guest ever came
+  (bothConnected once each), guest during its cutscene (no replay of bothConnected / start taunt); no takeover while the
+  partner is present; rematch chain of 3 games (colour w/b/w, opener host/guest/host, bothConnected + start line once per
+  game, equal history on both); a spectator joining after the end (result, no gameover/taunt replay, no history,
+  follows the rematch, cannot resign); 280 plies with the real `fischerCatalogue`: ids identical, no immediate repeat,
+  every id resolves, never `q-war`, quote gap ≥ 16 plies; 24-character emoji names, 500 plies + taunt < 4 KiB, over-cap
+  presence rejected. Persona content: no identity/nationality/religion/politics vocabulary in any line or shown quote,
+  all lines ≤ 90 chars with 12-character names, unique ids, cutscene quote and every quote hook `genuine` + `primary`,
+  `q-war` never resolves, disclaimer text as required.
+- **Real engine** (`tests/boss-tester.node.mjs`): after a bot at the UCI_Elo floor, a bot below it (Skill 0), an explicit
+  skill 3 and a multipv-3 review analysis, every boss `go movetime 2500` runs with `UCI_LimitStrength false`, `Skill Level 20`,
+  `MultiPV 1`, and takes 2.50 s; a bot after the boss is limited again (UCI_Elo 1400); `startedAt` in the past →
+  no second wait; forced mates converted against full-strength defence within the reference distance (mate in 1, Philidor
+  smothered mate in 4, Légal-type mate in 2, rook ladder in 2, K+Q vs K in 7 ≤ 10, black's Qh4#), each first move held to
+  ≥ 1.2 s; abort after 0.5 s → `EngineCancelledError` at once, the next search is normal; takes a hanging queen.
+  `npm run test:boss` passes.
+- **UI** (`tests/e2e/tester-r5-fischer.mjs`, 82 OK + 14 bug checks): the cutscene covers the board, «F»/arrows do
+  nothing, Fischer is held during the animated scene and the static card and moves right after; the scene ends by itself
+  at ≈ 8.4 s and shows once; static card: disclaimer, «— цитата, 1972», countdown 6 → 0 starts the game; profile above the
+  board, the whole board in view and the disclaimer visible in the profile at 1400×900 and 390×844, light and dark; the
+  portrait changes expression with a bubble; the longest line/quote is never clipped; desktop bubbles never overlap the
+  board; out-of-turn click/drag never moves (local and online, both seats); pills «Ваш ход» / «Ходит Миша»; tap after
+  1 s and Enter skip; online rematch («Принять реванш», name card on both, team black, the guest opens); review of a coop
+  game shows «Аня и Миша» and Фишер, PGN Result/Termination right; progress lists the game; no console errors.
+  Existing `fischer-ui.mjs` 69/69.
+- **Ethics note (not a bug):** `q-good-moves` (the cutscene quote, shown as «— цитата, 1972») is marked `primary`, but
+  its code comment cites a blog and a listicle that quote the Washington Post — no article/date. Worth replacing the
+  comment with the WaPo reference itself (or dropping the year). `q-squirm` (1958) and `q-all-i-want` were checked
+  against the cited Rolling Stone article (1972): both present, the 1958 dating is the article's.
+- **Regression:** `npx vitest run` 375 pass + the 4 round-5 bug tests failing; `npx tsc --noEmit` clean; all e2e
+  suites pass (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied, tester-r2-*,
+  visual, p2p-online, relay-online, tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron under
+  `xvfb-run`, fischer-ui). tester-r3-p2p g6 failed once while vitest ran in parallel and passed on a re-run (load).
