@@ -650,3 +650,131 @@ Opens → runs `checkConnection()` and refreshes every second while open. Rows (
 - `electron-smoke.mjs`: CSP lists the brokers; a WebSocket to another host is blocked.
 - Sandbox: the proxy blocks the public brokers (TLS tunnel closed for broker.emqx.io:8084, broker.hivemq.com:8884,
   test.mosquitto.org:8081) and 0.peerjs.com (403) — the public endpoints are not tested from here.
+
+## Round 5 — core: «Вдвоём против Фишера» (`boss.ts`, `coop.ts`)
+
+UI not built yet (designer: persona / lines / cutscene in `design/fischer.ts`). Core only; tree-shaken out of the
+bundles until a screen imports it.
+
+### `src/core/boss.ts` — the engine side of «Фишер»
+```ts
+const boss = new Boss(engine, { movetime: 2500, minDelayMs: 1200 });   // createBoss(engine, opts) too
+await boss.move(fen, { signal, startedAt })   // UCI | null; full strength; resolves ≥ minDelayMs after startedAt
+boss.prefetch(fen)                            // the team is thinking: analyse the position for classify()
+await boss.classify(fenBefore, uci, { signal }) // { cls: MoveClass, evalAfter (White POV), teamWin % } | null, never rejects
+boss.newGame()                                // ucinewgame + clear the prefetch cache
+```
+- Boss move = `engine.bestMove(fen, { skill: 20, movetime })` → `UCI_LimitStrength false`, `Skill Level 20`, `MultiPV 1`,
+  `go movetime 2500` (verified with the real Engine and after a limited-strength bot job). Theatrical minimum: the reply
+  is held until `minDelayMs` (1.2 s) after `startedAt` (CoopGame passes the start of the boss turn, so classification +
+  search + delay overlap; the engine stops early on forced mates → the minimum keeps the pace).
+- Classification = the bot-game badge mechanism: before-position `analyse(depth 14, 600 ms, multipv 2, key 'boss-pre')`
+  (prefetched while the team thinks, cached by FEN), after-position `analyse(depth 11, 300 ms, key 'boss-post')` →
+  `classifyMove(…, secondBestGap)`. Own keys → never cancels `live` / `badge` / `review` and is never cancelled by them;
+  the un-keyed `bestMove` job is cancellable only via its signal. Mate / draw after the move are scored without the engine.
+- `BossPlayer` interface (move / classify? / prefetch? / newGame?) — CoopGame / CoopLocal accept any implementation (tests use stubs).
+
+### `src/core/coop.ts` — rules (pure, exported)
+- Team colour `teamColorOf(tc0, game)`: host's choice (w / b / random) for game 0, alternates on every rematch.
+- `teamSeat(ply, game)`: team plies alternate host, guest, host… in even games, guest, host… in odd games (the opener
+  alternates with the colour). `isBossPly(ply, teamColor)`.
+- **Epochs** (seat migration): `Epoch {at, eng, solo}` — from ply `at` the boss is computed by `eng`, team plies belong to
+  `solo` (null = duo). Base epoch `{0, host, null}`. Claim (`solo = eng = claimant`, only from duo), resume (`solo null,
+  eng host`, only from solo); ≤ 8 per game (`validEpochs`). `authorOf(ply, teamColor, game, epochs)` → `'host'|'guest'`
+  (for boss plies: the seat entitled to publish them). `epochAuthor(epochs, k)`: claimant / the solo holder for a resume.
+- `coopResult(moves, teamColor, resignPly)` = `computeResult` with the team's resign (either player resigns for the team;
+  the boss never resigns, no draw offers, no clocks).
+- Taunts: `TauntCatalogue = (ctx: TauntContext) => id | id[] | null`, `ctx = {event, moveClass, phase, names:{host,
+  guest, mover}, teamColor, ply, game, lastId}`; `pickTaunt()` drops `lastId` (no immediate repeat; silent if nothing is
+  left), ids `/^[a-z0-9][a-z0-9_.-]{0,31}$/i`. Events (`TAUNT_EVENTS`): `start` (both here, game start), `move` (with
+  moveClass), `check` (team checks the boss), `queen` (team took the boss's queen), `castle`, `winning` / `losing` (team
+  win% crosses 70 % up / 20 % down, hysteresis), `slow` (the player to move thinks > 30 s, once per ply), `win`, `loss`,
+  `resign`, `draw`. Priority for a team move: check > queen > castle > winning/losing > move. `phaseOf(chess)`:
+  endgame ≤ 26 points of non-pawn material, opening ≤ move 10, else middlegame.
+- `ctx.recentIds` = last ≤ 5 ids of the game (persisted, shared through the published taunts) — for `pickFischerLine`'s
+  «not one of the last 3». Mapping to `design/fischer.ts` events for the UI adapter: start→`game_start`, move→moveClass
+  (`only`→`best`), check→`check_on_him`, queen→`team_captures_queen`, castle→`castle`, slow→`long_think`,
+  winning/losing→`team_winning`/`team_losing`, win→`team_wins`, loss/resign→`mate_he_wins`, draw→`draw`. The core does
+  not taunt after the boss's own moves (`he_captures` stays unused unless wanted later).
+- `coopPgn({moves, teamColor, team, result, game})`: Event «Вдвоём против Фишера», team «Аня и Борис» vs «Фишер (Stockfish 18)».
+
+### `CoopGame` (network)
+```ts
+const g = new CoopGame(transport, { store, boss /* host: required */, catalogue, history /* GameHistory */,
+  takeoverMs: 180_000, autoTakeover: false, slowMs: 30_000, disconnectMs: 5000 });
+const code = await g.create({ name, color: 'w' | 'b' | 'random' });  await g.join(code, name);
+g.move(uci | {from,to,promotion}) → SAN | null   // only in own slot; g.isMyTurn(); g.legalMoves(sq?)
+g.resign(); g.requestRematch(); g.takeOver(); g.canTakeOver(); g.holdBoss(on /* cutscene */); g.leave(); g.forget(code)
+g.getState(): CoopState; g.fen(); g.chess(); g.pgn(); g.presenceSize(); g.authorAt(ply)
+savedCoopGames(store), coopRoomName(code) = 'f-' + code, COOP_STATUS_LABELS
+```
+- `CoopState { code, role, status, game, teamColor, myName, hostName, guestName, partnerName, partnerPresent, moves, fen,
+  turn: {ply, kind: 'boss'|'team', seat, name, mine} | null, result, rematch {me, partner}, taunt {q, ply, id, event,
+  moveClass} | null, bossThinking, verdicts {ply → MoveClass}, engineHolder, solo, canTakeOver, partnerAwayMs, spectators,
+  connected, issue, hostMissing, path }`.
+- Events: `change`, `move {uci, san, ply, color, by: 'host'|'guest'|'boss', name, mine}`, `turn`, `bossThinking (bool)`,
+  `taunt`, `bothConnected {game, host, guest, teamColor}` (once per game per client, persisted — not again on reload; also
+  fires at the start of a rematch), `gameover` (live only), `resultChanged`, `rematch {game}` (partner asked), `newGame`,
+  `status`, `partnerLeft`, `partnerReturned`, `rollback {ply}`, `epoch`, `role`, `superseded`.
+- Status: `connecting → waiting → playing ⇄ partner-away / boss-waiting («Фишер ждёт хозяина партии»: the boss is to move
+  and its engine holder is gone) / offline → over`, `left`.
+- Same network model and guarantees as OnlineGame: presence-only absolute state (re-published on change + heartbeat 2 s),
+  `parseCoopPresence` (`v: 'c1'`, ≤ 4096 UTF-8 bytes, packed moves, epochs `[[at, eng, solo]]`, taunt `{q,p,id,e,c}`,
+  `th` = ply the engine holder is thinking at), seq per (peer, sid), TOFU binding + `matchSeat` (platform `by` → later
+  seat-chain link → same `peer`), own newer tab → `superseded`, copied link → escalation, second guest → spectator,
+  spectators follow the host and the guest named in its `oid`. Room `f-<code>` (P2P hub id `khod-r-f-<code>`), so a coop
+  code never mixes with an ordinary online game. Persistence `khod:coop.v1` (≤ 10 games, secret + chain index, epochs,
+  last taunt + highest q seen, reacted ply, met game, verdicts, result).
+- **Merge rule**: a partner's list is accepted only if ours is its prefix and every new ply's `authorOf` is the partner's
+  seat — i.e. a team ply in the partner's slot, or a boss ply while the partner is the engine holder (normally only the
+  host). Own-slot plies only while restoring (no local state). Legality checked with chess.js; illegal → whole list refused.
+- The engine holder (host) starts the boss turn only after both players have been here once in this game (`met`) and
+  not while `holdBoss(true)`; publishes `th`; reacts to the team move first (classify → taunt, once per ply, persisted
+  `reacted` so a reload does not taunt twice), then `boss.move(fen, {startedAt})`; a stale result (list changed, game over,
+  role changed) is dropped; an engine error retries after 3 s. Prefetches the classification while the team thinks.
+- Taunts are chosen only by the engine holder and published (`tn`, increasing `q`); others accept a newer `tn` only from a
+  seat that is/was engine holder in this game → identical ids on all clients. `taunt` events are not replayed after reload.
+- History: on the result, each player writes `GameHistory.add({pgn, result, reason, playerColor: teamColor, plies,
+  mode: 'coop'})` once per `code:game` (`khod:coop.v1.hist`, id kept; a revised result updates the record).
+  `SavedGame.mode?: 'coop' | 'coop-local'` (new optional field in history.ts).
+- **Seat migration (implemented)**: when the partner has been gone ≥ `takeoverMs` (default 3 min) the remaining player
+  can `takeOver()` (UI button; or `autoTakeover`): epoch claim at the current ply — it plays all team plies and (a guest)
+  runs its own engine for the boss (a guest needs `boss` in its options, else `canTakeOver` is false). When the partner is
+  present again and its epochs include the claim (it adopted it), the claimant appends a resume epoch: duo again, engine
+  back to the host. Soundness: plies are attributed per epoch, so each ply still has exactly one author; only the author
+  of an entry may add it; a partner adopting a claim rolls back its own moves after the common prefix with the claimant's
+  list (its moves made unseen during the absence — `rollback` event; a game that "ended" in the losing branch re-opens,
+  `resultChanged(null)`). Two simultaneous claims (network partition) conflict at the same index → the host's entry wins
+  everywhere, the guest rolls back and adopts; afterwards the host resumes. Limit: the host cannot verify that it really
+  was unreachable for the guest — a modified guest client can claim early and then play the boss's moves; that only
+  weakens the opponent of its own team (no third party is harmed) and is shown to the host via the `epoch` event.
+
+### `CoopLocal` (one device)
+`new CoopLocal({ boss, catalogue, store?, history? })`; `start({color, names?})` (default «Игрок 1» / «Игрок 2»),
+`move()` (whoever's slot it is), `resign()`, `rematch()` (colour + opener alternate), `resume()` (from `khod:coop.local.v1`),
+`dispose()`, `getState(): {game, teamColor, names, moves, fen, turn, result, taunt, bossThinking, verdicts}`, `pgn()`.
+Same events (`move`, `turn`, `bossThinking`, `taunt`, `bothConnected` at start, `gameover`, `newGame`, `change`), the boss
+moves by itself; history once (`mode: 'coop-local'`).
+
+### Refactor in online.ts
+Exported for coop.ts (behaviour unchanged): `matchSeat` / `bindSeat` / `validSeat` (were private methods), `SeatBinding`,
+`SeatCandidate`, `replay`, `isPrefix`, `safe`, `secureRandom`, `randomId`, `UCI_RE`, `ID_RE`, `OID_RE`, `isInt`.
+
+### Tests (round 5)
+- `tests/coop.test.ts` (25): slots/epochs/taunt picker/parser; full game to mate (team black mates; boss mates the team),
+  wrong-turn moves refused (guest on host slot, host on guest slot, anyone on a boss ply), forged lists from the bound
+  guest (boss ply, host-slot ply, rewritten history, forged taunt) and a fake third "host" injecting boss moves, spectators
+  (follow, cannot move, their presences ignored; second guest → spectator), both reload (seat chain, no repeated
+  bothConnected / gameover / taunts / history), host away → `boss-waiting` → host returns → boss moves, host offline while
+  computing → delivered on reconnect, migration (guest takes over engine + host slot → host returns → resume, engine back),
+  auto takeover by the host, partition with two claims (host wins, guest rolls back, converge), no engine → no takeover,
+  resign + rematch (colour and opener swap, bothConnected again), `holdBoss`, slow taunt once per ply, taunt ids identical,
+  history once on both, real 300-ply game + 1000-ply worst-case presence ≤ 4096 bytes, CoopLocal (alternation, mate,
+  resume, history once, no repeats, rematch), Boss with a fake engine (full strength, movetime, minimum delay, abort,
+  classification keys + prefetch reuse) and with the real `Engine` class over a fake UCI transport (options in effect at
+  `go movetime 2500` after a limited-strength job; a `live` analysis is not cancelled).
+- `npm run test:boss` (`tests/boss.node.mjs`, real Stockfish WASM): defaults, opening/middlegame moves in ~2.5 s
+  (1.2 … 4 s), `UCI_LimitStrength false` + `Skill Level 20` after a bot job, back-rank mate found (stops early, held to
+  1.2 s), movetime 200 still ≥ 1.2 s, Qxf7+?? classified as a blunder, a CoopLocal fool's-mate game vs the real engine
+  ends 0-1 with a `loss` taunt.
+- Verification: `npx tsc --noEmit`, `npx vitest run` 339/339, `npm run build`, `npm run build:web`, `npm run test:boss`.

@@ -24,6 +24,8 @@ export interface SavedGame {
   blunders?: number;
   mistakes?: number;
   plies?: number;
+  /** special modes: 'coop' (вдвоём против Фишера по сети), 'coop-local' (вдвоём за одним устройством) */
+  mode?: 'coop' | 'coop-local';
 }
 
 export type NewGame = Omit<SavedGame, 'id' | 'date'> & { id?: string; date?: string };

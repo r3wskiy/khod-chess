@@ -84,7 +84,7 @@ export function normalizeCode(input: string): string | null {
 }
 export const roomName = (code: string) => 'g-' + code;
 
-function secureRandom(): number {
+export function secureRandom(): number {
   try {
     const a = new Uint32Array(1);
     globalThis.crypto.getRandomValues(a);
@@ -93,7 +93,7 @@ function secureRandom(): number {
     return Math.random();
   }
 }
-function randomId(n = 10): string {
+export function randomId(n = 10): string {
   let s = '';
   for (let i = 0; i < n; i++) s += CODE_ALPHABET[Math.floor(secureRandom() * CODE_ALPHABET.length)];
   return s;
@@ -203,11 +203,11 @@ export interface Presence {
 export const MAX_PRESENCE_BYTES = 4096;
 /** Longest game the protocol carries; at this ply the game is drawn ('move-limit'). */
 export const MAX_PLIES = 1000;
-const UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
-const ID_RE = /^[a-z0-9]{4,24}$/;
-const OID_RE = /^[pu]:[\x21-\x7e]{1,120}$/;
+export const UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+export const ID_RE = /^[a-z0-9]{4,24}$/;
+export const OID_RE = /^[pu]:[\x21-\x7e]{1,120}$/;
 
-const isInt = (x: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): x is number =>
+export const isInt = (x: unknown, min = 0, max = Number.MAX_SAFE_INTEGER): x is number =>
   typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
 const optInt = (x: unknown, max = 100000): number | null => (isInt(x, 0, max) ? x : null);
 const isColor = (x: unknown): x is Color => x === 'w' || x === 'b';
@@ -371,7 +371,8 @@ export function isLegalLine(moves: readonly string[]): boolean {
   validCache.set(key, ok);
   return ok;
 }
-function replay(moves: readonly string[]): Chess | null {
+/** chess.js position after `moves` from the start, or null if any is illegal. */
+export function replay(moves: readonly string[]): Chess | null {
   const c = new Chess();
   for (const m of moves) {
     try {
@@ -382,7 +383,7 @@ function replay(moves: readonly string[]): Chess | null {
   }
   return c;
 }
-function isPrefix(a: readonly string[], b: readonly string[]): boolean {
+export function isPrefix(a: readonly string[], b: readonly string[]): boolean {
   if (a.length > b.length) return false;
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
@@ -592,7 +593,7 @@ export interface OnlineOptions {
 }
 
 /** A seat bound to platform-stamped identity: user id when known, else the document (+ hash-chain anchor). */
-interface SeatBinding {
+export interface SeatBinding {
   peer: string;
   by: string | null;
   /** last verified chain link of the seat holder */
@@ -1362,53 +1363,12 @@ export class OnlineGame extends Emitter<OnlineEvents> {
     return false;
   }
 
-  /**
-   * Find the holder of a bound seat among candidates and update the binding: same platform user id;
-   * else a strictly later chain link (a reload / new tab of the seat holder — the deepest wins; a tie
-   * between documents is ambiguous and binds nobody new); else the same document.
-   */
   private matchSeat(seat: SeatBinding, cands: Seen[]): Seen | null {
-    let pool = cands;
-    if (seat.by) {
-      const same = cands.filter((c) => c.by === seat.by);
-      if (same.length === 1) return this.rebind(seat, same[0]);
-      if (same.length > 1) pool = same;
-    }
-    const samePeer = pool.find((c) => c.peer === seat.peer) ?? null;
-    let best: Seen[] = [];
-    let bestKi = -1;
-    for (const c of pool) {
-      if (c.peer === seat.peer || c.p.ki === null || c.p.kv === null) continue;
-      if (!seat.kv || !isLaterLink(seat.ki, seat.kv, c.p.ki, c.p.kv)) continue;
-      if (c.p.ki > bestKi) {
-        bestKi = c.p.ki;
-        best = [c];
-      } else if (c.p.ki === bestKi) best.push(c);
-    }
-    const peerAhead = !!samePeer && samePeer.p.ki !== null && samePeer.p.ki >= bestKi;
-    if (best.length === 1 && !peerAhead) return this.rebind(seat, best[0]);
-    if (samePeer) return this.rebind(seat, samePeer);
-    if (seat.by && pool !== cands) return this.rebind(seat, pool[0]);
-    return null;
-  }
-  private rebind(seat: SeatBinding, c: Seen): Seen {
-    const later = c.p.ki !== null && c.p.kv !== null && !!seat.kv && isLaterLink(seat.ki, seat.kv, c.p.ki, c.p.kv);
-    const samePeer = c.peer === seat.peer;
-    if (!samePeer) {
-      seat.peer = c.peer;
-      this.seqs.delete(c.peer);
-    }
-    if (later) {
-      seat.ki = c.p.ki!;
-      seat.kv = c.p.kv!;
-    }
-    if (!seat.by && c.by && (samePeer || later)) seat.by = c.by;
-    return c;
+    return matchSeat(seat, cands, (peer) => this.seqs.delete(peer));
   }
 
-  /** First contact (trust on first use): the opponent's seat is whoever we bind now. */
   private bindSeat(c: Seen): SeatBinding {
-    return { peer: c.peer, by: c.by, ki: c.p.ki ?? 0, kv: c.p.kv ?? '' };
+    return bindSeat(c);
   }
 
   private pickOpponent(others: Seen[]): Seen | null {
@@ -1822,13 +1782,71 @@ export class OnlineGame extends Emitter<OnlineEvents> {
   }
 }
 
-function validSeat(s: unknown): s is SeatBinding {
+/** A peer's presence (anything with a seat-chain link) with its platform-stamped identity. */
+export interface SeatCandidate {
+  p: { ki: number | null; kv: string | null };
+  peer: string;
+  by: string | null;
+}
+
+/**
+ * Find the holder of a bound seat among candidates and update the binding in place: same platform user
+ * id; else a strictly later chain link (a reload / new tab of the seat holder — the deepest wins; a tie
+ * between documents is ambiguous and binds nobody new); else the same document.
+ * `onNewPeer(peer)` is called when the seat moves to another document (forget its stale seq).
+ */
+export function matchSeat<T extends SeatCandidate>(seat: SeatBinding, cands: T[], onNewPeer?: (peer: string) => void): T | null {
+  let pool = cands;
+  if (seat.by) {
+    const same = cands.filter((c) => c.by === seat.by);
+    if (same.length === 1) return rebindSeat(seat, same[0], onNewPeer);
+    if (same.length > 1) pool = same;
+  }
+  const samePeer = pool.find((c) => c.peer === seat.peer) ?? null;
+  let best: T[] = [];
+  let bestKi = -1;
+  for (const c of pool) {
+    if (c.peer === seat.peer || c.p.ki === null || c.p.kv === null) continue;
+    if (!seat.kv || !isLaterLink(seat.ki, seat.kv, c.p.ki, c.p.kv)) continue;
+    if (c.p.ki > bestKi) {
+      bestKi = c.p.ki;
+      best = [c];
+    } else if (c.p.ki === bestKi) best.push(c);
+  }
+  const peerAhead = !!samePeer && samePeer.p.ki !== null && samePeer.p.ki >= bestKi;
+  if (best.length === 1 && !peerAhead) return rebindSeat(seat, best[0], onNewPeer);
+  if (samePeer) return rebindSeat(seat, samePeer, onNewPeer);
+  if (seat.by && pool !== cands) return rebindSeat(seat, pool[0], onNewPeer);
+  return null;
+}
+function rebindSeat<T extends SeatCandidate>(seat: SeatBinding, c: T, onNewPeer?: (peer: string) => void): T {
+  const later = c.p.ki !== null && c.p.kv !== null && !!seat.kv && isLaterLink(seat.ki, seat.kv, c.p.ki, c.p.kv);
+  const samePeer = c.peer === seat.peer;
+  if (!samePeer) {
+    seat.peer = c.peer;
+    onNewPeer?.(c.peer);
+  }
+  if (later) {
+    seat.ki = c.p.ki!;
+    seat.kv = c.p.kv!;
+  }
+  if (!seat.by && c.by && (samePeer || later)) seat.by = c.by;
+  return c;
+}
+/** First contact (trust on first use): the seat is whoever we bind now. */
+export function bindSeat(c: SeatCandidate): SeatBinding {
+  return { peer: c.peer, by: c.by, ki: c.p.ki ?? 0, kv: c.p.kv ?? '' };
+}
+
+/** A persisted seat binding is well-formed. */
+export function validSeat(s: unknown): s is SeatBinding {
   if (!s || typeof s !== 'object') return false;
   const x = s as SeatBinding;
   return typeof x.peer === 'string' && (x.by === null || typeof x.by === 'string') && isInt(x.ki, 0, CHAIN_LEN - 1) && typeof x.kv === 'string';
 }
 
-function safe<T>(fn: () => T, fallback: T): T {
+/** fn(), or `fallback` if it throws (transport calls). */
+export function safe<T>(fn: () => T, fallback: T): T {
   try {
     return fn();
   } catch {

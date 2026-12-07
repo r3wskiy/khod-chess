@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:engine": "node tests/engine.node.mjs",
+    "test:boss": "node tests/boss.node.mjs",
     "build:web": "tsc && vite build --mode web",
     "preview:web": "vite preview --mode web --outDir dist-web",
     "icons": "node scripts/make-icons.mjs",
