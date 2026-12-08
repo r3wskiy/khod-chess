@@ -104,7 +104,12 @@ function noiseBuffer(ctx: BaseAudioContext): AudioBuffer {
 
 /** Schedule one sound on `out` (e.g. a master GainNode set to the user's volume). */
 export function playSound(ctx: BaseAudioContext, name: SoundName, out: AudioNode = ctx.destination, when = ctx.currentTime) {
-  for (const l of SOUNDS[name]) {
+  playLayers(ctx, SOUNDS[name], out, when);
+}
+
+/** Schedule any layer list (used by social-sounds.ts, round 7). */
+export function playLayers(ctx: BaseAudioContext, layers: Layer[], out: AudioNode = ctx.destination, when = ctx.currentTime) {
+  for (const l of layers) {
     const t0 = when + (l.delay ?? 0);
     const t1 = t0 + l.attack;
     const t2 = t1 + l.decay;

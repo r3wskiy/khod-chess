@@ -1,0 +1,256 @@
+/* «Ход» — round 7: friends screen, invitation toasts, splash hand-off. Uses tokens.css; import after it.
+   Spec: DESIGN.md → «Раунд 7». Markup reference: preview-round7.html. */
+
+:root {
+  /* toast: the one floating surface in the app, so it is the one place (with the lifted piece) that has a shadow */
+  --toast-w: 360px;
+  --toast-bg: light-dark(#ffffff, #202426);
+  --toast-line: light-dark(rgba(22, 25, 27, .09), rgba(255, 255, 255, .09));
+  --t-toast-in: 320ms;
+  --t-toast-out: 180ms;
+  --t-toast-shift: 200ms;        /* the cards below slide up when one leaves */
+  --ease-toast: cubic-bezier(.22, 1.18, .36, 1);   /* tiny overshoot, ≈2px */
+  --ring-track: var(--surface-2);
+  --ring: var(--accent);
+  --ring-low: var(--waiting);    /* last 20 s */
+  --gold: #c9a24a;               /* same as round 5 (Fischer) */
+  --gold-ink: light-dark(#7a5a12, #e2c172);
+  --gold-soft: light-dark(#f4ecd8, #2e2817);
+  /* presence */
+  --ingame: light-dark(#2f7fd6, #7db4ff);
+}
+/* light-dark() only takes colours, so the shadow is switched per theme */
+:root, :root[data-theme='light'] { --toast-shadow: 0 1px 2px rgba(16, 24, 20, .06), 0 10px 28px -6px rgba(16, 24, 20, .22); }
+:root[data-theme='dark'] { --toast-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 14px 36px -6px rgba(0, 0, 0, .66); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) { --toast-shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 14px 36px -6px rgba(0, 0, 0, .66); } }
+
+.sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+
+/* =================================================================== splash hand-off
+   The overlay itself lives in splash.ts (inlined into index.html for the first paint).
+   The app root gets class="app-enter": hidden only while the overlay exists, rises 6 px as it leaves. */
+body:has(#khod-splash) .app-enter:not(.app-enter--go) { opacity: 0; transform: translateY(6px); }
+.app-enter--go { animation: khod-app-enter 280ms var(--ease-out) both; }
+@keyframes khod-app-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* =================================================================== avatar
+   <span class="fav" style="--s:40px">{avatarSvg(fp)}<i class="pres on|game|off"></i></span> */
+.fav { position: relative; width: var(--s, 40px); height: var(--s, 40px); flex: none; display: block; }
+.fav > svg { width: 100%; height: 100%; display: block; border-radius: 50%; }
+.fav .pres { position: absolute; right: -1px; bottom: -1px; width: 13px; height: 13px; border-radius: 50%; border: 2.5px solid var(--surface); background: var(--offline); }
+.fav .pres.on { background: var(--online); }
+.fav .pres.ingame { background: var(--ingame); }
+.fav .pres.off { background: var(--offline); }
+.fav.me { --s: 56px; }
+
+/* =================================================================== friends screen */
+.friends { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--s4); align-items: start; }
+.friends > div { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.friends .panel + .panel { margin-top: 0; }
+.fr-panel { padding: 0; overflow: visible; }   /* the composer popover hangs out of it */
+.fr-panel > .fr-row:last-child { border-radius: 0 0 var(--r-lg) var(--r-lg); }
+.fr-head { display: flex; align-items: baseline; gap: var(--s3); padding: var(--s4) var(--s5) var(--s3); }
+.fr-head h2 { font-size: var(--fs-lg); }
+.fr-head .muted { font-size: var(--fs-sm); }
+.fr-head .sp { flex: 1; }
+
+/* one friend */
+.fr-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: var(--s3); padding: 10px var(--s4) 10px var(--s5); min-height: 64px; border-top: var(--hairline) solid var(--line); }
+.fr-row:hover { background: color-mix(in oklab, var(--surface-2) 45%, transparent); }
+.fr-name { min-width: 0; }
+.fr-name b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-name span { display: block; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-name span.on { color: color-mix(in oklab, var(--online) 75%, var(--text)); }
+.fr-name span.ingame { color: color-mix(in oklab, var(--ingame) 80%, var(--text)); }
+.fr-acts { display: flex; gap: var(--s1); align-items: center; }
+.fr-acts .btn-invite { min-height: 38px; padding: 0 var(--s3) 0 10px; gap: 6px; }
+.fr-acts .btn-invite svg { width: 18px; height: 18px; }
+.fr-row.offline .fav svg { filter: saturate(.35); opacity: .8; }
+.fr-row.offline .fr-name b { color: var(--text-2); font-weight: 500; }
+
+/* sender-side state under a row (pending / declined / expired / accepted) */
+.fr-strip { grid-column: 2 / -1; margin-top: var(--s2); display: flex; align-items: center; gap: var(--s3); padding: 6px 6px 6px var(--s3); min-height: 44px;
+  border-radius: var(--r-md); background: var(--surface-2); font-size: var(--fs-sm); color: var(--text-2); animation: khod-banner 160ms var(--ease-out); }
+.fr-strip b { color: var(--text); font-weight: 600; }
+.fr-strip .sp { flex: 1; }
+.fr-strip button { min-height: 32px; padding: 0 var(--s3); font-size: 13px; white-space: nowrap; flex: none; }
+.fr-strip.ok { background: var(--accent-soft); color: var(--text); }
+.fr-strip .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.ring-sm { width: 18px; height: 18px; flex: none; transform: rotate(-90deg); }
+.ring-sm circle { fill: none; stroke-width: 3; }
+.ring-sm .tr { stroke: color-mix(in oklab, var(--text-3) 35%, transparent); }
+.ring-sm .pr { stroke: var(--accent); stroke-linecap: round; }
+
+/* incoming friend requests (top of the list column) */
+.fr-req { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--s3); align-items: center; padding: var(--s3) var(--s4);
+  background: var(--accent-soft); border: var(--hairline) solid color-mix(in oklab, var(--accent) 30%, transparent); border-radius: var(--r-lg); }
+.fr-req p { margin: 0; }
+.fr-req p b { font-weight: 600; }
+.fr-req p span { display: block; font-size: 13px; color: var(--text-2); }
+.fr-req .acts { display: flex; gap: var(--s2); }
+.fr-req .acts button { min-height: 38px; }
+.fr-req .btn-ghost:hover { background: color-mix(in oklab, var(--accent) 10%, transparent); }
+
+/* empty list */
+.fr-empty { display: flex; flex-direction: column; align-items: center; text-align: center; gap: var(--s3); padding: var(--s6) var(--s5) var(--s6); }
+.fr-empty .pair { display: flex; align-items: center; }
+.fr-empty .pair .fav + .fav { margin-left: -12px; }
+.fr-empty .pair .fav:last-child svg { box-shadow: 0 0 0 3px var(--surface); }
+.fr-empty .pair .ghost { width: 48px; height: 48px; border-radius: 50%; border: 2px dashed var(--line); margin-left: -12px; background: var(--surface); display: grid; place-items: center; color: var(--text-3); font: 500 22px/1 var(--font-ui); }
+.fr-empty h3 { font-size: var(--fs-lg); }
+.fr-empty p { margin: 0; color: var(--text-2); max-width: 40ch; }
+
+/* «Мой код» */
+.mycode { display: flex; flex-direction: column; gap: var(--s4); padding: var(--s5); }
+.mycode .who { display: flex; align-items: center; gap: var(--s3); }
+.mycode .who b { display: block; font-size: var(--fs-lg); font-weight: 600; }
+.mycode .who span { font-size: var(--fs-sm); color: var(--text-2); }
+.fcode { display: flex; align-items: center; gap: 6px; font: 600 22px/1 var(--font-mono); letter-spacing: .06em; user-select: all; }
+.fcode .pre { color: var(--text-3); font-size: 15px; letter-spacing: .1em; }
+.fcode .grp { background: var(--surface-2); border-radius: var(--r-md); padding: 10px 10px 9px; color: var(--text); }
+.fcode .sep { color: var(--text-3); }
+.mycode .acts { display: flex; gap: var(--s2); }
+.mycode .acts .btn-primary { flex: 1; }
+.mycode .hint, .fr-note { font-size: var(--fs-sm); color: var(--text-2); margin: 0; }
+.fr-addin { display: flex; gap: var(--s2); }
+.fr-addin input { flex: 1; min-width: 0; font-family: var(--font-mono); letter-spacing: .08em; text-transform: uppercase; }
+.fr-addin input::placeholder { color: var(--text-3); }
+.fr-set { display: flex; flex-direction: column; gap: var(--s3); padding: var(--s4) var(--s5) var(--s5); }
+.fr-set h3 { display: flex; align-items: center; gap: var(--s2); }
+.fr-set h3 svg { color: var(--text-2); }
+.fr-set .ok { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 500; font-size: var(--fs-sm); }
+
+/* friends button in the top bar: badge = incoming requests + unanswered invites */
+.tb-friends { position: relative; }
+.tb-badge { position: absolute; top: 6px; right: 5px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 99px; background: var(--accent); color: var(--accent-ink);
+  font: 700 11px/17px var(--font-ui); text-align: center; box-shadow: 0 0 0 2px var(--surface); pointer-events: none; }
+
+/* Menu: «В сети» strip under the tiles */
+.fr-strip-menu { display: flex; align-items: center; gap: var(--s3); margin-top: var(--s4); padding: 10px var(--s4); border: var(--hairline) solid var(--line); border-radius: var(--r-lg); background: var(--surface); color: var(--text-2); text-decoration: none; font-size: var(--fs-sm); }
+.fr-strip-menu .stack { display: flex; }
+.fr-strip-menu .stack .fav { --s: 28px; }
+.fr-strip-menu .stack .fav + .fav { margin-left: -8px; }
+.fr-strip-menu .stack .fav svg { box-shadow: 0 0 0 2px var(--surface); }
+.fr-strip-menu b { color: var(--text); font-weight: 600; }
+
+/* =================================================================== invite composer
+   desktop: popover under the row's «Пригласить» (340 px, right-aligned to the button); phone: bottom sheet */
+.composer { width: 340px; padding: var(--s4); display: flex; flex-direction: column; gap: var(--s4); background: var(--toast-bg); border: var(--hairline) solid var(--toast-line);
+  border-radius: var(--r-lg); box-shadow: var(--toast-shadow); animation: khod-pop-in 160ms var(--ease-out); }
+.composer .ch { display: flex; align-items: center; gap: var(--s3); }
+.composer .ch b { font-size: var(--fs-md); font-weight: 600; flex: 1; }
+.composer .ch .btn-icon { min-height: 36px; width: 36px; margin: -6px -6px -6px 0; }
+.composer .seg { width: 100%; }
+.composer .seg > button { flex: 1; min-height: 36px; font-size: 13px; padding: 0 6px; }
+.composer .field { display: flex; flex-direction: column; gap: 6px; }
+.composer .field > .lbl { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.composer .rule { display: block; padding: 10px var(--s3); border-radius: var(--r-md); background: var(--gold-soft); font-size: 13px; color: var(--text-2); }
+.composer .rule b { color: var(--text); font-weight: 600; }
+.composer .seen { font-size: 13px; color: var(--text-2); margin: 0; padding: 8px var(--s3); border-radius: var(--r-md); border: var(--hairline) dashed var(--line); }
+.composer .seen b { color: var(--text); font-weight: 500; }
+.composer .send { display: flex; gap: var(--s2); }
+.composer .send .btn-primary { flex: 1; }
+@keyframes khod-pop-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* =================================================================== invitation toast
+   <div class="invites" role="region" aria-label="Приглашения"> <article class="invite">…</article> … </div> */
+.invites { position: fixed; top: 68px; right: 16px; z-index: 1000; width: var(--toast-w); display: flex; flex-direction: column; gap: var(--s2); pointer-events: none; }
+.invites > * { pointer-events: auto; }
+.invites.bottom { top: auto; bottom: 16px; flex-direction: column-reverse; }   /* Electron on Windows/Linux */
+
+.invite { position: relative; display: grid; grid-template-columns: 52px minmax(0, 1fr); column-gap: 14px; padding: 14px 14px 14px 14px; min-height: 120px;
+  background: var(--toast-bg); color: var(--text); border: var(--hairline) solid var(--toast-line); border-radius: 16px; box-shadow: var(--toast-shadow);
+  animation: khod-toast-in var(--t-toast-in) var(--ease-toast) both; }
+.invite:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.invite :focus-visible { outline-offset: 1px; }
+
+/* avatar + countdown ring (52 px; avatar 40 inside, 2.5 px ring, 3.5 px gap) */
+.iv-av { position: relative; width: 52px; height: 52px; }
+.iv-av .fav { position: absolute; inset: 6px; --s: 40px; }
+.iv-ring { position: absolute; inset: 0; width: 52px; height: 52px; transform: rotate(-90deg); }
+.iv-ring circle { fill: none; stroke-width: 2.5; }
+.iv-ring .tr { stroke: var(--ring-track); }
+.iv-ring .pr { stroke: var(--ring); stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke 300ms linear; }
+.invite.low .iv-ring .pr { stroke: var(--ring-low); }
+/* brand badge: who is talking, when the toast floats over other apps */
+.iv-badge { position: absolute; right: -2px; bottom: -2px; width: 20px; height: 20px; border-radius: 50%; background: var(--toast-bg); display: grid; place-items: center; }
+.iv-badge i { width: 10px; height: 10px; background: light-dark(#11744f, #3fbf8a); border-radius: 2px; transform: rotate(45deg); }
+
+.iv-body { min-width: 0; display: flex; flex-direction: column; }
+.iv-top { display: flex; align-items: center; gap: var(--s2); min-height: 16px; }
+.iv-eyebrow { font: 600 11px/1.2 var(--font-ui); letter-spacing: .07em; text-transform: uppercase; color: var(--text-3); white-space: nowrap; }
+.iv-pill { font: 700 10px/1 var(--font-ui); letter-spacing: .06em; text-transform: uppercase; padding: 3px 6px; border-radius: 99px; background: var(--gold); color: #1b1608; }
+.iv-time { margin-left: auto; font: 600 12px/1 var(--font-mono); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.invite.low .iv-time { color: color-mix(in oklab, var(--waiting) 80%, var(--text)); }
+.iv-name { margin-top: 3px; font-size: 16px; font-weight: 600; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iv-name span { font-weight: 400; color: var(--text-2); }
+.iv-line { font-size: var(--fs-sm); color: var(--text-2); line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.iv-acts { display: flex; gap: var(--s2); margin-top: 10px; }
+.iv-acts button { min-height: 34px; min-width: 0; padding: 0 var(--s4); font-size: var(--fs-sm); border-radius: 9px; }
+.iv-acts .btn-primary { font-weight: 600; padding: 0 18px; }
+.iv-acts .btn-later { background: var(--surface-2); border-color: transparent; color: var(--text); }
+.iv-acts .btn-later:hover { background: color-mix(in oklab, var(--surface-2) 80%, var(--text)); }
+.iv-acts svg { width: 16px; height: 16px; }
+
+/* variants */
+.invite.fischer { --ring: var(--gold); }
+.invite.fischer .iv-name span { color: var(--gold-ink); }
+.invite.request .iv-ring { display: none; }
+.invite.request .iv-av .fav { inset: 2px; --s: 48px; }
+.invite.accepting .iv-acts .btn-primary { pointer-events: none; }
+.invite.accepting .iv-acts .btn-later { visibility: hidden; }
+.invite.accepting .iv-ring .pr { stroke: var(--accent); stroke-dashoffset: 0 !important; }
+.invite.expired { animation: none; }
+.invite.expired .iv-av, .invite.expired .iv-name { opacity: .55; }
+.invite.expired .iv-ring .pr { stroke-opacity: 0; }
+.invite.leaving { animation: khod-toast-out var(--t-toast-out) var(--ease-in) both; }
+
+/* collapsed rest of the stack: «Ещё 2 приглашения» */
+.iv-more { align-self: flex-end; min-height: 32px; padding: 0 var(--s3); border-radius: 99px; background: var(--toast-bg); border: var(--hairline) solid var(--toast-line); box-shadow: var(--toast-shadow); font-size: 13px; color: var(--text-2); }
+
+@keyframes khod-toast-in { from { opacity: 0; transform: translateX(28px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes khod-toast-out { to { opacity: 0; transform: translateX(28px); } }
+@keyframes khod-spin { to { transform: rotate(360deg); } }
+.spin { animation: khod-spin 800ms linear infinite; }
+
+/* Electron: the toast window (transparent, 392×156 per card: card 360 + 16 px margin, the shadow is tighter so it fits) */
+.invite-window { background: transparent !important; margin: 0; padding: 16px; overflow: hidden; }
+.invite-window .invite { box-shadow: 0 1px 2px rgba(0, 0, 0, .18), 0 6px 14px -4px rgba(0, 0, 0, .35); }
+.invite-window .invites { position: static; width: 100%; }
+.invite-window .invite { animation-name: khod-toast-in-win; }
+@keyframes khod-toast-in-win { from { opacity: 0; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* phone: full-width, from the top, under the status bar */
+@media (max-width: 699px) {
+  .invites { top: calc(env(safe-area-inset-top) + 8px); right: 12px; left: 12px; width: auto; }
+  .invite { animation-name: khod-toast-in-top; }
+  .invites > .invite ~ .invite { display: none; }   /* phone: one card at a time; the rest go into «Ещё N» */
+  .invite.leaving { animation-name: khod-toast-out-top; }
+  .iv-acts button { min-height: 40px; flex: 1; }
+  .friends { grid-template-columns: 1fr; gap: var(--s3); }
+  .fr-head { padding: var(--s3) var(--s4) var(--s2); }
+  .fr-row { padding: 10px var(--s3) 10px var(--s4); }
+  .fr-acts .btn-invite span { display: none; }
+  .fr-acts .btn-invite { width: 44px; padding: 0; }
+  .fr-strip { grid-column: 1 / -1; }
+  .fr-req { grid-template-columns: auto minmax(0, 1fr); padding: var(--s3); }
+  .fr-req .acts { grid-column: 1 / -1; }
+  .fr-req .acts button { flex: 1; }
+  .mycode { padding: var(--s4); gap: var(--s3); }
+  .fcode { font-size: 20px; }
+  .fr-set { padding: var(--s3) var(--s4) var(--s4); }
+  .composer { width: 100%; border-radius: 18px 18px 0 0; padding: var(--s3) var(--s4) calc(var(--s4) + env(safe-area-inset-bottom)); animation-name: khod-sheet-in; }
+  .composer::before { content: ''; align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin-bottom: -4px; }
+  .composer .seg > button { min-height: 40px; }
+  .composer .send button { min-height: 48px; }
+}
+@keyframes khod-toast-in-top { from { opacity: 0; transform: translateY(-16px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes khod-toast-out-top { to { opacity: 0; transform: translateY(-12px); } }
+@keyframes khod-sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+
+/* reduced motion: tokens.css already zeroes animations; cards then simply appear/disappear (opacity end-states) */
+@media (prefers-reduced-motion: reduce) {
+  .invite, .invite.leaving { animation: none; }
+  .invite.leaving { opacity: 0; }
+  .iv-ring .pr { transition: none; }
+}

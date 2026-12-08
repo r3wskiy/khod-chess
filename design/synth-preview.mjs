@@ -1,5 +1,5 @@
 // Renders every sound from sounds.ts to WAV with OfflineAudioContext in headless Chromium and checks levels.
-// Run: node design/synth-preview.mjs   → design/sounds/*.wav + a table; exit 1 if a check fails.
+// Run: node design/synth-preview.mjs   → design/sounds/*.wav (sounds.ts + social-sounds.ts) + a table; exit 1 if a check fails.
 // Checks: peak < 0.6 (no clipping at full volume), no NaN, move-type sounds < 0.6 s, results < 1.6 s,
 // tail decays to silence (last 10 ms below −50 dB).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
@@ -7,8 +7,11 @@ import { stripTypeScriptTypes } from 'node:module';
 import { chromium } from '/opt/node22/lib/node_modules/playwright/index.mjs';
 
 const dir = new URL('.', import.meta.url).pathname;
-const js = stripTypeScriptTypes(readFileSync(dir + 'sounds.ts', 'utf8')).replace(/^export /gm, '') +
-  '\nwindow.KHOD = { SOUNDS, playSound, soundLength };';
+const strip = (f) => stripTypeScriptTypes(readFileSync(dir + f, 'utf8')).replace(/^import .*$/gm, '').replace(/^export /gm, '');
+// round 7: social-sounds.ts is rendered with the same synth (names merged into one table)
+const js = strip('sounds.ts') + '\n' + strip('social-sounds.ts') +
+  '\nconst ALL = { ...SOUNDS, ...SOCIAL_SOUNDS };' +
+  '\nwindow.KHOD = { SOUNDS: ALL, playSound: (c, n, o, w) => playLayers(c, ALL[n], o, w), soundLength: (n) => Math.max(...ALL[n].map((l) => (l.delay ?? 0) + l.attack + l.decay)) + 0.02 };';
 
 const SR = 44100;
 const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium-1243/chrome-linux64/chrome' }).catch(() => chromium.launch());

@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="ru" data-board="malachite">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>«Ход» — превью, раунд 7: друзья и приглашения</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+/*@@TOKENS@@*/
+/*@@BASE@@*/
+/*@@SOCIAL@@*/
+
+/* ---------- preview-only ---------- */
+.fr-row { position: relative; }
+.pop-anchor { position: absolute; right: var(--s4); top: calc(100% - 6px); z-index: 30; }
+.sheet-back { position: fixed; inset: 0; background: rgba(8, 12, 10, .42); z-index: 40; display: flex; align-items: flex-end; }
+.gallery { display: grid; grid-template-columns: repeat(2, var(--toast-w)); gap: 28px 32px; padding: 32px; justify-content: center; }
+.gallery figure { margin: 0; display: flex; flex-direction: column; gap: 10px; }
+.gallery figcaption { font-size: 13px; color: var(--text-3); }
+.gallery .invite { animation: none; }
+.desk { position: fixed; inset: 0; overflow: hidden; background:
+  radial-gradient(120% 90% at 15% 10%, #33524a 0%, transparent 55%),
+  radial-gradient(90% 80% at 90% 85%, #3d3a5c 0%, transparent 60%), #1d2329; }
+:root[data-theme='light'] .desk { background:
+  radial-gradient(120% 90% at 15% 10%, #b9d3c6 0%, transparent 55%),
+  radial-gradient(90% 80% at 90% 85%, #c9c6e2 0%, transparent 60%), #dde3e6; }
+.desk .win-app { position: absolute; left: 60px; top: 48px; width: 560px; height: 360px; border-radius: 10px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.12); }
+:root[data-theme='light'] .desk .win-app { background: rgba(255,255,255,.55); border-color: rgba(0,0,0,.06); }
+.desk .win-app i { display: block; height: 10px; margin: 18px 22px 0; border-radius: 5px; background: rgba(127,127,127,.22); }
+.desk .win-app i:nth-child(2) { width: 60%; } .desk .win-app i:nth-child(3) { width: 75%; } .desk .win-app i:nth-child(4) { width: 40%; }
+.taskbar { position: absolute; left: 0; right: 0; bottom: 0; height: 44px; background: rgba(20, 24, 28, .82); display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 16px; color: #d6dadc; font: 500 12px/1 var(--font-ui); }
+:root[data-theme='light'] .taskbar { background: rgba(240, 242, 243, .9); color: #30363a; }
+.taskbar .tray { width: 18px; height: 18px; }
+.toastwin { position: absolute; right: 8px; bottom: 52px; width: 392px; }
+.toastwin.show-bounds { outline: 1px dashed rgba(127,127,127,.55); outline-offset: 0; }
+.toastwin .lbl { position: absolute; top: -20px; left: 0; font: 500 11px/1 var(--font-mono); color: rgba(200,200,200,.8); }
+:root[data-theme='light'] .toastwin .lbl { color: #5b6266; }
+.traymenu { position: absolute; right: 120px; bottom: 52px; width: 270px; padding: 6px; border-radius: 10px; background: var(--toast-bg); border: 1px solid var(--toast-line); box-shadow: var(--toast-shadow); font-size: 13px; }
+.traymenu div { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 10px; border-radius: 6px; }
+.traymenu div:hover, .traymenu div.hl { background: var(--surface-2); }
+.traymenu hr { border: 0; height: 1px; background: var(--line); margin: 4px 2px; }
+.traymenu .ck { width: 14px; color: var(--accent); font-weight: 700; }
+.traymenu .sub { margin-left: auto; color: var(--text-3); }
+.notif { position: absolute; right: 16px; top: 16px; width: 360px; padding: 12px 14px; border-radius: 12px; background: rgba(40, 44, 48, .96); color: #e8eae6; font: 13px/1.35 system-ui, sans-serif; box-shadow: 0 8px 24px rgba(0,0,0,.4); }
+:root[data-theme='light'] .notif { background: rgba(250,250,250,.97); color: #16191b; }
+.notif .h { display: flex; align-items: center; gap: 8px; font-size: 11px; opacity: .7; margin-bottom: 6px; }
+.notif .h img { width: 16px; height: 16px; border-radius: 4px; }
+.notif b { display: block; font-size: 14px; }
+.notif .na { display: flex; gap: 6px; margin-top: 10px; }
+.notif .na span { flex: 1; text-align: center; padding: 7px; border-radius: 7px; background: rgba(127,127,127,.18); font-weight: 600; }
+.cap { position: absolute; font: 500 12px/1.3 var(--font-ui); color: rgba(220,225,222,.85); }
+:root[data-theme='light'] .cap { color: #3a4246; }
+
+.strip { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; padding: 28px; }
+.strip figure { margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.strip .box { position: relative; height: 170px; border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.strip figure #khod-splash, .strip figure .ksp { position: absolute; z-index: 1; }
+.strip figcaption { font: 600 12px/1.3 var(--font-mono); color: var(--text-2); padding: 0 4px; }
+.strip figcaption span { display: block; font: 400 12px/1.3 var(--font-ui); color: var(--text-3); }
+.strip .appsh { position: absolute; inset: 0; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.strip .appsh i { display: block; height: 12px; border-radius: 6px; background: var(--surface-2); }
+.strip .appsh i:first-child { height: 26px; background: var(--surface); border: 1px solid var(--line); }
+.ksp { inset: 0; display: grid; place-items: center; background: light-dark(#f3f4f1, #141617); }
+</style>
+<style id="khod-splash-css">/*@@SPLASHCSS@@*/</style>
+</head>
+<body>
+<!--@@HEADER@@-->
+<main id="main"></main>
+<script>
+/*@@DATA@@*/
+const q = new URLSearchParams(location.search);
+const theme = q.get('theme'); if (theme) document.documentElement.dataset.theme = theme;
+const S = q.get('s') || 'friends';
+const $ = (h) => { const t = document.createElement('template'); t.innerHTML = h.trim(); return t.content.firstElementChild; };
+const C = 138.23; // 2π·22
+const av = (key, s = 40, pres) => `<span class="fav" style="--s:${s}px">${AV[key]}${pres ? `<i class="pres ${pres}"></i>` : ''}</span>`;
+const ringSm = (left) => `<svg class="ring-sm" viewBox="0 0 18 18"><circle class="tr" cx="9" cy="9" r="7.5"/><circle class="pr" cx="9" cy="9" r="7.5" stroke-dasharray="47.1" stroke-dashoffset="${(47.1 * (1 - left / 120)).toFixed(1)}"/></svg>`;
+
+// header: friends button with badge before the sound icon; no active tab (Друзья is a sub-screen of Меню)
+const hdr = document.querySelector('header.top');
+if (hdr) {
+  const sound = hdr.querySelector('.sp + button');
+  const fb = $(`<button class="btn-ghost btn-icon tb-friends" title="Друзья" aria-label="Друзья, 1 новый запрос" aria-current="page">${IC.friends}<span class="tb-badge">1</span></button>`);
+  hdr.insertBefore(fb, sound);
+  hdr.querySelectorAll('.tabs a').forEach((a) => a.removeAttribute('aria-current'));
+}
+const phone = matchMedia('(max-width: 699px)').matches;
+
+function friendsScreen({ empty = false, composer = false } = {}) {
+  const rows = empty ? `
+    <div class="fr-empty">
+      <div class="pair">${av('me', 48)}<span class="ghost">+</span></div>
+      <h3>Пока никого</h3>
+      <p>Отправьте другу ссылку. Когда он её откроет, вам придёт запрос — и он появится здесь.</p>
+      <button class="btn-primary big">${IC.link}Скопировать ссылку</button>
+    </div>` : `
+    <div class="fr-row">
+      ${av('anya', 40, 'on')}
+      <div class="fr-name"><b>Аня Морозова</b><span class="on">в сети</span></div>
+      <div class="fr-acts"><button class="btn-invite" disabled>${IC.invite}<span>Пригласить</span></button><button class="btn-ghost btn-icon" aria-label="Ещё">${IC.more}</button></div>
+      <div class="fr-strip">${ringSm(102)}<span>Ждём ответа · <b class="mono">1:42</b></span><span class="sp"></span><button class="btn-ghost">Отменить</button></div>
+    </div>
+    <div class="fr-row">
+      ${av('misha', 40, 'ingame')}
+      <div class="fr-name"><b>Миша Котов</b><span class="ingame">в партии · 23-й ход</span></div>
+      <div class="fr-acts"><button class="btn-invite">${IC.invite}<span>Пригласить</span></button><button class="btn-ghost btn-icon" aria-label="Ещё">${IC.more}</button></div>
+    </div>
+    <div class="fr-row" id="lena">
+      ${av('lena', 40, 'on')}
+      <div class="fr-name"><b>Лена Соколова</b><span class="on">в сети</span></div>
+      <div class="fr-acts"><button class="btn-invite${composer ? ' btn-primary' : ''}">${IC.invite}<span>Пригласить</span></button><button class="btn-ghost btn-icon" aria-label="Ещё">${IC.more}</button></div>
+    </div>
+    <div class="fr-row">
+      ${av('gosha', 40, 'on')}
+      <div class="fr-name"><b>Гоша</b><span class="on">в сети</span></div>
+      <div class="fr-acts"><button class="btn-invite">${IC.invite}<span>Пригласить</span></button><button class="btn-ghost btn-icon" aria-label="Ещё">${IC.more}</button></div>
+      <div class="fr-strip"><span class="dot off"></span><span>Нет ответа — приглашение истекло</span><span class="sp"></span><button class="btn-ghost">Ещё раз</button></div>
+    </div>
+    <div class="fr-row offline">
+      ${av('dima', 40, 'off')}
+      <div class="fr-name"><b>Дима Орлов</b><span>не в сети · 2 ч назад</span></div>
+      <div class="fr-acts"><button class="btn-invite" disabled title="Дима не в сети">${IC.invite}<span>Пригласить</span></button><button class="btn-ghost btn-icon" aria-label="Ещё">${IC.more}</button></div>
+    </div>
+    <div class="fr-row offline">
+      <span class="fav" style="--s:40px"><span style="display:grid;place-items:center;width:40px;height:40px;border-radius:50%;border:2px dashed var(--line);color:var(--text-3)">${IC.addFriend}</span></span>
+      <div class="fr-name"><b class="mono" style="font-family:var(--font-mono);letter-spacing:.04em">KHOD-8MZ4-TT2C</b><span>запрос отправлен · ждём, когда примут</span></div>
+      <div class="fr-acts"><button class="btn-ghost">Отозвать</button></div>
+    </div>`;
+  const req = empty ? '' : `
+    <section class="fr-req" aria-label="Запрос в друзья">
+      ${av('vera', 44)}
+      <p><b>Вера Ланская</b> хочет добавить вас в друзья<span>Её значок должен совпадать с тем, что она видит у себя в «Друзьях».</span></p>
+      <div class="acts"><button class="btn-primary">${IC.accept}Добавить</button><button class="btn-ghost">Отклонить</button></div>
+    </section>`;
+  const me = `
+    <section class="panel mycode" aria-label="Ваш код друга">
+      <div class="who">${av('me', 56)}<div><b>Саша</b><span>Так вас видят друзья · <a href="#" style="color:var(--accent)">изменить</a></span></div></div>
+      <div><div class="eyebrow" style="margin-bottom:8px">Ваш код друга</div>
+      <div class="fcode" aria-label="KHOD-7F3K-Q9ZD"><span class="pre">KHOD</span><span class="sep">–</span><span class="grp">7F3K</span><span class="sep">–</span><span class="grp">Q9ZD</span></div></div>
+      <div class="acts"><button class="btn-primary">${IC.link}Скопировать ссылку</button><button>${IC.copy}Код</button></div>
+      <p class="hint">Друг открывает ссылку — вам приходит запрос. Код можно продиктовать.</p>
+    </section>`;
+  const add = `
+    <section class="panel fr-set" aria-label="Добавить друга">
+      <h3>${IC.addFriend}Добавить друга</h3>
+      <div class="fr-addin"><input placeholder="KHOD-····-····" aria-label="Код друга" autocomplete="off" spellcheck="false"><button>Отправить</button></div>
+      <p class="fr-note">Или откройте ссылку, которую прислал друг.</p>
+    </section>`;
+  const notif = `
+    <section class="panel fr-set" aria-label="Уведомления">
+      <h3>${IC.bell}Уведомления</h3>
+      <p class="fr-note">Сайт получает приглашения, только пока он открыт. Если вкладка в фоне, покажем системное уведомление.</p>
+      <button>${IC.bell}Разрешить уведомления</button>
+      <p class="fr-note">Чтобы приглашения приходили, даже когда окно закрыто, <a href="#" style="color:var(--accent)">установите приложение</a>.</p>
+    </section>`;
+  const online = empty ? '' : `<span class="muted">· 3 в сети</span>`;
+  return `<div class="wrap">
+    <div class="head"><a class="back" href="#">${IC.back}<span>Меню</span></a><h1>Друзья</h1><p class="hide-phone">Приглашайте друзей в партию в один клик</p></div>
+    <div class="friends">
+      <div>${req}
+        <section class="panel fr-panel" aria-label="Список друзей">
+          ${empty ? '' : `<div class="fr-head"><h2>Друзья · 5</h2>${online}</div>`}
+          ${rows}
+        </section>
+        ${phone ? add : ''}
+      </div>
+      <div>${me}${phone ? '' : add}${notif}</div>
+    </div></div>`;
+}
+
+function composerHTML(mode = 'game') {
+  const fis = mode === 'fischer';
+  return `<div class="composer" role="dialog" aria-label="Пригласить Лену">
+    <div class="ch">${av('lena', 28)}<b>Пригласить Лену</b><button class="btn-ghost btn-icon" aria-label="Закрыть">${IC.decline}</button></div>
+    <div class="seg" role="tablist"><button aria-selected="${!fis}">Партия</button><button aria-selected="${fis}">Против Фишера</button></div>
+    ${fis ? `
+      <div class="field"><span class="lbl">Цвет команды</span><div class="seg"><button>Белые</button><button aria-pressed="true">Случайно</button><button>Чёрные</button></div></div>
+      <div class="rule"><b>2 на 1.</b> Вы и Лена ходите по очереди против Фишера. Без часов и подсказок.</div>
+      <p class="seen">Лена увидит: <b>вдвоём против Фишера</b></p>` : `
+      <div class="field"><span class="lbl">Ваш цвет</span><div class="seg"><button aria-pressed="true">Белые</button><button>Случайно</button><button>Чёрные</button></div></div>
+      <div class="field"><span class="lbl">Контроль</span><div class="seg"><button>Без часов</button><button>10+0</button><button aria-pressed="true">5+3</button><button>3+2</button></div></div>
+      <p class="seen">Лена увидит: <b>партия 5+3 · вы чёрными</b></p>`}
+    <div class="send"><button class="btn-primary">${IC.invite}Отправить приглашение</button></div>
+  </div>`;
+}
+
+function toast({ key = 'anya', name = 'Аня Морозова', line = 'партия 5+3 · вы белыми', left = 102, kind = '', state = '' } = {}) {
+  const req = kind === 'request';
+  const fis = kind === 'fischer';
+  const low = !req && left <= 20 && !state;
+  const t = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const acts = state === 'accepting'
+    ? `<button class="btn-primary"><svg class="spin" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 4a8 8 0 1 0 8 8"/></svg>Подключаемся…</button><button class="btn-later">Позже</button>`
+    : state === 'expired' ? `<button class="btn-later">Закрыть</button>`
+    : req ? `<button class="btn-primary">${IC.addFriend}Добавить</button><button class="btn-later">Позже</button>`
+    : `<button class="btn-primary">${IC.accept}Принять</button><button class="btn-later">Позже</button>`;
+  return `<article class="invite ${kind} ${state} ${low ? 'low' : ''}" aria-labelledby="n-${key}">
+    <div class="iv-av">
+      <svg class="iv-ring" viewBox="0 0 52 52" aria-hidden="true"><circle class="tr" cx="26" cy="26" r="22"/><circle class="pr" cx="26" cy="26" r="22" stroke-dasharray="${C}" stroke-dashoffset="${(C * (1 - left / 120)).toFixed(1)}"/></svg>
+      ${av(key, 40)}
+      <span class="iv-badge"><i></i></span>
+    </div>
+    <div class="iv-body">
+      <div class="iv-top"><span class="iv-eyebrow">${req ? 'Ход · запрос в друзья' : 'Ход · приглашение'}</span>${fis ? '<span class="iv-pill">2 на 1</span>' : ''}${req || state === 'expired' ? '' : `<span class="iv-time" aria-hidden="true">${t}</span>`}</div>
+      <div class="iv-name" id="n-${key}">${name}</div>
+      <div class="iv-line">${state === 'expired' ? 'Приглашение истекло' : req ? 'хочет добавить вас в друзья' : line}</div>
+      <div class="iv-acts">${acts}</div>
+    </div>
+  </article>`;
+}
+
+const main = document.getElementById('main');
+if (S === 'friends' || S === 'empty' || S === 'composer') {
+  main.innerHTML = friendsScreen({ empty: S === 'empty', composer: S === 'composer' });
+  if (S === 'composer') {
+    const mode = q.get('mode') || 'game';
+    if (phone) document.body.append($(`<div class="sheet-back">${composerHTML(mode)}</div>`));
+    else { const row = document.getElementById('lena'); row.append($(`<div class="pop-anchor">${composerHTML(mode)}</div>`)); }
+  }
+} else if (S === 'toast') {
+  main.innerHTML = friendsScreen();
+  const stack = $(`<div class="invites" role="region" aria-label="Приглашения"></div>`);
+  stack.innerHTML = toast() + toast({ key: 'misha', name: 'Миша Котов', line: 'вдвоём против Фишера · за чёрных', kind: 'fischer', left: 64 }) + `<button class="iv-more">${phone ? 'Ещё 2 приглашения' : 'Ещё 1 приглашение'}</button>`;
+  document.body.append(stack);
+} else if (S === 'gallery') {
+  hdr?.remove();
+  main.innerHTML = `<div class="gallery">
+    <figure>${toast()}<figcaption>Приглашение · 1:42 осталось</figcaption></figure>
+    <figure>${toast({ left: 14 })}<figcaption>Последние 20 с — кольцо и таймер жёлтые</figcaption></figure>
+    <figure>${toast({ key: 'misha', name: 'Миша Котов', line: 'вдвоём против Фишера', kind: 'fischer', left: 88 })}<figcaption>«Вдвоём против Фишера» — золотое кольцо, пилюля «2 на 1»</figcaption></figure>
+    <figure>${toast({ key: 'vera', name: 'Вера Ланская', kind: 'request' })}<figcaption>Запрос в друзья (без таймера)</figcaption></figure>
+    <figure>${toast({ state: 'accepting', left: 96 })}<figcaption>После «Принять» — до входа в комнату</figcaption></figure>
+    <figure>${toast({ state: 'expired', left: 0 })}<figcaption>Истекло — 1.5 с, затем уходит</figcaption></figure>
+  </div>`;
+} else if (S === 'window') {
+  hdr?.remove();
+  const mac = q.get('os') === 'mac';
+  main.innerHTML = `<div class="desk">
+    <div class="win-app"><i></i><i></i><i></i><i></i></div>
+    <div class="toastwin show-bounds"><span class="lbl">BrowserWindow 392×156 · transparent · frameless</span>
+      <div class="invite-window"><div class="invites">${toast({ left: 108 })}</div></div></div>
+    ${q.get('tray') ? `<div class="traymenu" style="right:420px">
+      <div class="hl"><span class="ck"></span>Открыть «Ход»</div>
+      <div><span class="ck"></span>Друзья<span class="sub">3 в сети</span></div>
+      <div><span class="ck"></span>Приглашения · 1</div><hr>
+      <div><span class="ck">✓</span>Получать приглашения в фоне</div>
+      <div><span class="ck"></span>Не беспокоить 1 час</div><hr>
+      <div><span class="ck"></span>Выйти</div></div>` : ''}
+    <div class="taskbar"><span class="tray">${document.documentElement.dataset.theme === 'light' ? TRAY_L : TRAY}</span><span>14:02</span></div>
+    <div class="notif"><div class="h"><img src="${APPICON}" alt="">Ход · сайт · сейчас</div><b>Аня Морозова приглашает сыграть</b>Партия 5+3 · вы белыми. Ответить можно в течение 2 минут.<div class="na"><span>Принять</span><span>Отклонить</span></div></div>
+    <div class="cap" style="right:16px;top:150px;width:360px">↑ сайт, вкладка скрыта: системное уведомление (service worker)</div>
+    <div class="cap" style="left:60px;top:420px;width:400px">окно «Ход» свёрнуто или закрыто в трей — тост приходит отдельным окном поверх всех</div>
+  </div>`;
+} else if (S === 'hero') {
+  hdr?.remove();
+  main.innerHTML = `<div class="desk"><div class="win-app" style="left:40px;top:40px;width:340px;height:300px"><i></i><i></i><i></i><i></i></div>
+    <div style="position:absolute;right:24px;bottom:16px;width:392px"><div class="invite-window"><div class="invites">${toast({ left: 108 })}${toast({ key: 'misha', name: 'Миша Котов', line: 'вдвоём против Фишера · за чёрных', kind: 'fischer', left: 61 })}</div></div></div></div>`;
+} else if (S === 'splash') {
+  hdr?.remove();
+  main.innerHTML = `<div class="ksp"></div>`;
+  document.body.insertAdjacentHTML('beforeend', SPLASH_MARKUP);
+  const t = q.get('t');
+  if (t !== null) document.getAnimations().forEach((a) => { a.pause(); a.currentTime = Number(t); });
+} else if (S === 'strip') {
+  hdr?.remove();
+  const frames = [[0, 'старт', 'фон = --bg'], [120, 'плитка', 'квадрат → ромб'], [260, 'ромб', 'конь входит снизу'], [360, '«Г»: угол', 'вверх → вправо'], [520, 'посадка', 'конь на месте'], [580, 'отклик', 'кольцо + толчок 1.045'], [700, 'выход', 'фейд 280 мс'], [820, '', 'интерфейс поднимается 6px'], [900, 'готово', ''], ['r', 'reduce', 'фейд 120 мс, без движения']];
+  main.innerHTML = `<div class="strip">${frames.map(([t, a, b]) => `<figure data-t="${t}"><div class="box"><div class="appsh"><i></i><i style="width:70%"></i><i style="width:85%"></i><i style="width:55%"></i></div><div class="ksp">${SPLASH_MARK}</div></div><figcaption>${t === 'r' ? 'reduced' : t + ' мс'}<span>${[a, b].filter(Boolean).join(" · ")}</span></figcaption></figure>`).join('')}</div>`;
+  for (const f of document.querySelectorAll('.strip figure')) {
+    const t = f.dataset.t;
+    const ksp = f.querySelector('.ksp');
+    ksp.id = 'khod-splash'; // reuse splash CSS selectors
+    const anims = ksp.getAnimations({ subtree: true });
+    if (t === 'r') { anims.forEach((a) => { a.cancel(); }); f.querySelector('.ks-ring').style.display = 'none'; continue; }
+    const n = Number(t);
+    anims.forEach((a) => { a.pause(); a.currentTime = Math.min(n, 899); });
+    // exit (WAAPI in splash.ts): 620 → 900, overlay opacity 1 → 0, mark .96; app shell rises 6px
+    const e = Math.max(0, Math.min(1, (n - 620) / 280));
+    const ein = e * e * e; // ease-in (approx. of cubic-bezier(.5,0,.75,.4))
+    ksp.style.opacity = String(1 - ein);
+    ksp.querySelector('.ks-mark').style.transform = `scale(${1 - .04 * ein})`;
+    f.querySelector('.appsh').style.transform = `translateY(${(6 * (1 - e)).toFixed(1)}px)`;
+  }
+}
+</script>
+</body>
+</html>
