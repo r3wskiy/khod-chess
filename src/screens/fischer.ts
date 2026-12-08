@@ -9,25 +9,21 @@ import { fischerPortrait } from '../../design/fischer.ts';
 import { engine, engineState, go, history, settings, store, type FischerRequest, type NavParams, type Screen } from '../app.ts';
 import { kingSquare, Board, castlingRookSquare } from '../board.ts';
 import { createBoss, type BossPlayer } from '../core/boss.ts';
-import { EngineCancelledError } from '../core/engine.ts';
 import {
   CoopGame,
   CoopLocal,
   COOP_STATUS_LABELS,
   isBossPly,
   savedCoopGames,
-  savedLocalMode,
   teamSeat,
   type Color,
-  type CoopMode,
+  type CoopRole,
+  type CoopStatus,
+  type CoopTurn,
   type Seat,
   type Taunt,
 } from '../core/coop.ts';
-import { fischerCatalogue } from '../core/fischer-lines.ts';
-import { STREAM_STAGES, streamPersonaConfig } from '../core/stream-lines.ts';
-import { stateOf, type Src, type UState } from './coop-state.ts';
-import { FischerPersona, type EndInfo, type IntroLike, type PersonaUI } from './persona.ts';
-import { StreamPersona } from './stream-persona.ts';
+import { fischerCatalogue, resolveTaunt } from '../core/fischer-lines.ts';
 import { REASON_LABELS } from '../core/game.ts';
 import type { OnlineResult, RoomTransport } from '../core/online.ts';
 import type { MoveClass } from '../core/review.ts';
@@ -35,7 +31,7 @@ import { readJson, type KeyValueStore } from '../core/storage.ts';
 import { onlineTransport } from '../core/transport.ts';
 import { sfx, wireBoardSounds } from '../sound.ts';
 import { clear, confirmButton, copyText, h, sanRu } from '../ui/dom.ts';
-import { teamAvatar, teamCard, type EndCardOpts, type Mate } from '../ui/fischer.ts';
+import { BossProfile, Cutscene, endOverlay, teamAvatar, teamCard, type Mate } from '../ui/fischer.ts';
 import { MoveList } from '../ui/movelist.ts';
 import { avatar } from '../ui/widgets.ts';
 
@@ -49,71 +45,37 @@ interface FischerTestHook {
   movetime?: number;
   minDelayMs?: number;
   script?: string[];
-  /** replaces the remaining scripted moves at the boss's next move (read live, then cleared) */
-  rescript?: string[];
   takeoverMs?: number;
   slowMs?: number;
-  /** round 6: force the classification of a team ply (1-based ply after the move → class), read at call time */
-  force?: Record<number, MoveClass>;
-  /** round 6: every boss move's engine options are logged here ({ply, stage, elo, skill, movetime}) */
-  log?: { ply: number; stage: number | null; elo?: number; skill?: number; movetime?: number }[];
 }
 const testHook = (): FischerTestHook => {
   const t = (globalThis as { __khodFischerTest?: FischerTestHook }).__khodFischerTest;
   return t && typeof t === 'object' ? t : {};
 };
-const plyOfFen = (fen: string) => {
-  const p = fen.split(' ');
-  return (Number(p[5]) - 1) * 2 + (p[1] === 'b' ? 1 : 0);
-};
 
-/** The boss engine. The stream persona plays stage 1 at UCI_Elo 2000 / 1.5 s and stage 2 at full strength / 2.5 s
- *  (the test hook's `movetime` scales both, keeping their ratio). */
 function makeBoss(): BossPlayer | null {
   if (engineState === 'failed') return null;
   const t = testHook();
-  const k = t.movetime ? t.movetime / 2500 : 1;
-  const stages = { 1: { ...STREAM_STAGES[1], movetime: Math.round(STREAM_STAGES[1].movetime * k) }, 2: { ...STREAM_STAGES[2], movetime: Math.round(STREAM_STAGES[2].movetime * k) } };
-  // no stage (Fischer) = the full strength of round 5; the stream persona asks for stage 1 / 2
-  const boss = createBoss(engine, { movetime: t.movetime ?? 2500, minDelayMs: t.minDelayMs ?? 1200, stages });
+  const boss = createBoss(engine, { movetime: t.movetime ?? 2500, minDelayMs: t.minDelayMs ?? 1200 });
   const script = Array.isArray(t.script) ? [...t.script] : null;
-  if (!script && !t.force && !t.log) return boss;
-  const rescript = () => {
-    const r = testHook().rescript;
-    if (!Array.isArray(r) || !script) return;
-    script.splice(0, Infinity, ...r);
-    delete testHook().rescript;
-  };
-  // test boss: next scripted move while it is legal in the position, else the engine; forced classifications
+  if (!script) return boss;
+  // scripted boss: next scripted move while it is legal in the position, else the engine
   return {
     async move(fen, opts) {
-      testHook().log?.push({ ply: plyOfFen(fen), stage: opts?.stage ?? null, ...boss.strengthOf(opts?.stage) });
-      rescript();
       const c = new Chess(fen);
-      while (script?.length) {
+      while (script.length) {
         const u = script.shift()!;
         try {
           c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
-          // as in round 5: a fixed pause; the stage transition (minDelayMs) counts from its start
-          const wait = opts?.minDelayMs ? Math.max(t.minDelayMs ?? 300, opts.minDelayMs - (Date.now() - (opts.startedAt ?? Date.now()))) : (t.minDelayMs ?? 300);
-          if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-          if (opts?.signal?.aborted) throw new EngineCancelledError();
+          await new Promise((r) => setTimeout(r, t.minDelayMs ?? 300));
           return u;
-        } catch (e) {
-          if (e instanceof EngineCancelledError) throw e;
+        } catch {
           /* not legal here: try the next */
         }
       }
       return boss.move(fen, opts);
     },
-    async classify(f, u, o) {
-      const forced = testHook().force?.[plyOfFen(f) + 1];
-      if (forced) {
-        const v = await boss.classify(f, u, o);
-        return { cls: forced, evalAfter: v?.evalAfter ?? { cp: 0 }, teamWin: v?.teamWin ?? 50, evalBefore: v?.evalBefore };
-      }
-      return boss.classify(f, u, o);
-    },
+    classify: (f, u, o) => boss.classify(f, u, o),
     prefetch: (f) => boss.prefetch(f),
     newGame: () => boss.newGame(),
   };
@@ -135,14 +97,101 @@ export function newCoopGame(transport: RoomTransport, st: KeyValueStore): CoopGa
     store: st,
     boss: makeBoss(),
     catalogue: fischerCatalogue(),
-    personas: { stream: streamPersonaConfig() },
     history,
     takeoverMs: t.takeoverMs,
     slowMs: t.slowMs,
   });
 }
 
-// ---------------------------------------------------------------- unified state: ./coop-state.ts
+// ---------------------------------------------------------------- unified state
+
+type Src = { kind: 'online'; g: CoopGame } | { kind: 'local'; g: CoopLocal };
+
+interface UState {
+  online: boolean;
+  code: string;
+  role: CoopRole | 'local';
+  status: CoopStatus;
+  game: number;
+  teamColor: Color;
+  hostName: string;
+  guestName: string;
+  moves: string[];
+  turn: CoopTurn | null;
+  result: OnlineResult | null;
+  taunt: Taunt | null;
+  bossThinking: boolean;
+  verdicts: Record<number, MoveClass>;
+  resignedBy: Seat | null;
+  rematch: { me: boolean; partner: boolean };
+  canTakeOver: boolean;
+  partnerAwayMs: number;
+  partnerPresent: boolean;
+  solo: Seat | null;
+  engineHolder: Seat;
+  spectators: number;
+  issue: string | null;
+  path: 'direct' | 'relay' | null;
+}
+
+function stateOf(src: Src): UState {
+  if (src.kind === 'local') {
+    const s = src.g.getState();
+    return {
+      online: false,
+      code: '',
+      role: 'local',
+      status: s.result ? 'over' : 'playing',
+      game: s.game,
+      teamColor: s.teamColor,
+      hostName: s.names[0],
+      guestName: s.names[1],
+      moves: s.moves,
+      turn: s.turn,
+      result: s.result,
+      taunt: s.taunt,
+      bossThinking: s.bossThinking,
+      verdicts: s.verdicts,
+      resignedBy: s.resignedBy,
+      rematch: { me: false, partner: false },
+      canTakeOver: false,
+      partnerAwayMs: 0,
+      partnerPresent: true,
+      solo: null,
+      engineHolder: 'host',
+      spectators: 0,
+      issue: null,
+      path: null,
+    };
+  }
+  const s = src.g.getState();
+  return {
+    online: true,
+    code: s.code,
+    role: s.role,
+    status: s.status,
+    game: s.game,
+    teamColor: s.teamColor ?? 'w',
+    hostName: s.hostName || 'Игрок',
+    guestName: s.guestName || (s.role === 'host' ? 'Напарник' : 'Игрок'),
+    moves: s.moves,
+    turn: s.turn,
+    result: s.result,
+    taunt: s.taunt,
+    bossThinking: s.bossThinking,
+    verdicts: s.verdicts,
+    resignedBy: s.resignedBy,
+    rematch: s.rematch,
+    canTakeOver: s.canTakeOver,
+    partnerAwayMs: s.partnerAwayMs,
+    partnerPresent: s.partnerPresent,
+    solo: s.solo,
+    engineHolder: s.engineHolder,
+    spectators: s.spectators,
+    issue: s.issue,
+    path: s.path,
+  };
+}
 
 const phoneLayout = () => {
   try {
@@ -185,16 +234,7 @@ class FischerView {
   src: Src | null = null;
   private unsub: (() => void)[] = [];
   private board: Board;
-  /** the boss persona of the attached game (Fischer until a stream room is known) */
-  persona: PersonaUI = new FischerPersona();
-  private personas: Partial<Record<CoopMode, PersonaUI>> = { fischer: this.persona };
-  private get profile() {
-    return this.persona.profile;
-  }
-  private col: HTMLElement;
-  private sideTopHost = h('div.fi-sidetop');
-  private sideBottomHost = h('div.fi-sidebottom');
-  private underHost = h('div.fi-under');
+  private profile = new BossProfile();
   private moveList = new MoveList('Ходов пока нет.');
   private pill = h('div.fi-pill', { role: 'status', tabindex: '-1' });
   private bwrap: HTMLElement;
@@ -212,7 +252,7 @@ class FischerView {
   private interactive = false;
   private viewPly: number | null = null;
   private quiet = false;
-  private cut: IntroLike | null = null;
+  private cut: Cutscene | null = null;
   private endDismissed = -1;
   private endSig = '';
   private teamSig = '';
@@ -244,27 +284,24 @@ class FischerView {
     // a move attempt out of turn: «illegal» + the pill shakes
     this.board.el.addEventListener('pointerdown', () => {
       const st = this.src ? stateOf(this.src) : null;
-      if (!st || st.result || this.viewPly !== null || this.myTurn() || st.role === 'spectator' || this.persona.blocking()) return;
+      if (!st || st.result || this.viewPly !== null || this.myTurn() || st.role === 'spectator') return;
       sfx('illegal');
       this.pill.classList.remove('shake');
       void this.pill.offsetWidth;
       this.pill.classList.add('shake');
     });
     this.bwrap = h('div.fi-bwrap', null, this.board.el, this.endHost);
-    const col = h('div.fi-col', null, this.profile.el, this.underHost, this.bwrap, this.pill);
-    this.col = col;
+    const col = h('div.fi-col', null, this.profile.el, this.bwrap, this.pill);
     this.side = h(
       'aside.fi-side',
       null,
       this.banners,
-      this.sideTopHost,
       h('section.panel.moves-panel', null, this.moveList.el),
       this.teamHost,
       this.resultBox,
       this.actions,
       this.info,
       this.infoNet,
-      this.sideBottomHost,
     );
     this.gameEl = h('div.fi-game', { hidden: true }, col, this.side);
     this.empty = h(
@@ -284,7 +321,6 @@ class FischerView {
     if (this.src && this.src.g !== src.g) this.close();
     if (this.src?.g === src.g) return;
     this.src = src;
-    this.usePersona(src.g.getMode());
     this.posKey = this.endSig = this.teamSig = this.infoSig = '';
     this.viewPly = null;
     this.endDismissed = -1;
@@ -297,16 +333,9 @@ class FischerView {
     const on = (ev: string, fn: (p: never) => void) => this.unsub.push(g.on(ev, fn));
     on('change', () => this.render());
     on('taunt', (t: Taunt) => this.onTaunt(t));
-    on('move', (m: { mine: boolean; by: string; uci: string; ply: number }) => {
+    on('move', (m: { mine: boolean; by: string }) => {
       // a team move arrived while the intro still plays: end it for this player
       if (this.cut?.running && m.by !== 'boss') this.cut.skip();
-      this.persona.onMove(m);
-    });
-    on('stage', (e: { stage: 1 | 2; at: number | null; game: number }) => this.persona.onStage(e));
-    on('mode', (m: CoopMode) => {
-      // the guest learnt the room's persona from the host
-      this.usePersona(m);
-      this.render(false);
     });
     on('gameover', (r: OnlineResult) => this.onGameOver(r));
     on('bothConnected', (e: { game: number; host: string; guest: string; teamColor: Color }) => this.intro(e));
@@ -325,17 +354,6 @@ class FischerView {
       if (e.solo && e.solo !== st.role) this.flash(`${this.partnerName(st)} играет за двоих: вы долго были не в сети`);
       else if (!e.solo) this.flash('Снова вдвоём: ходы по очереди');
     });
-    on('partnerLeft', () => {
-      // the stream warning: the partner pressed «Назад» (gone before the first move) → back to the lobby
-      const st = this.src && stateOf(this.src);
-      if (!st || this.persona.mode !== 'stream' || st.moves.length > 0 || st.role === 'spectator' || st.role === 'local' || st.game > 0) return;
-      const partner = this.partnerName(st);
-      const female = /[ая]$/i.test(partner.trim().split(/\s+/)[0] ?? '') && !resignedPhrase(partner, false).includes(' сдал ');
-      this.cut?.destroy();
-      this.cut = null;
-      this.close();
-      go('online', { online: { mode: 'stream', note: `${partner} ${female ? 'вышла' : 'вышел'} из эфира` } });
-    });
     on('rollback', () => this.flash('Ходы, сделанные без связи, отменены: напарник продолжил партию за двоих'));
     clearInterval(this.tickTimer);
     this.tickTimer = window.setInterval(() => this.tick(), 1000);
@@ -344,37 +362,9 @@ class FischerView {
     this.render(false);
   }
 
-  /** Switch the screen to the persona of `mode` (profile, panels, texts, live hooks). */
-  usePersona(mode: CoopMode) {
-    if (this.persona.mode === mode && this.personaOn) return;
-    if (this.personaOn) this.persona.detach();
-    const p = (this.personas[mode] ??= mode === 'stream' ? new StreamPersona() : new FischerPersona());
-    const old = this.persona;
-    this.persona = p;
-    if (old.cls) this.el.classList.remove(old.cls);
-    if (p.cls) this.el.classList.add(p.cls);
-    if (old !== p) old.profile.el.replaceWith(p.profile.el);
-    if (!p.profile.el.isConnected) this.col.prepend(p.profile.el);
-    clear(this.underHost, p.underProfile);
-    clear(this.sideTopHost, p.sideTop);
-    clear(this.sideBottomHost, p.sideBottom);
-    this.endSig = this.teamSig = this.infoSig = '';
-    p.attach({ board: this.board, game: this.gameEl, state: () => (this.src ? stateOf(this.src) : null), render: () => this.render() });
-    this.personaOn = true;
-  }
-  private personaOn = false;
-
-  /** The screen is shown / hidden (navigation). */
-  setVisible(on: boolean) {
-    if (on) this.persona.show();
-    else this.persona.hide();
-  }
-
   close() {
     const src = this.src;
     if (!src) return;
-    if (this.personaOn) this.persona.detach();
-    this.personaOn = false;
     for (const u of this.unsub) u();
     this.unsub = [];
     this.cut?.destroy();
@@ -434,8 +424,7 @@ class FischerView {
     if (!st) return;
     if (this.lastTaunt && this.lastTaunt.game === st.game && t.q <= this.lastTaunt.q) return;
     this.lastTaunt = { q: t.q, game: st.game };
-    this.persona.onTaunt(t);
-    const r = this.persona.resolve(t, { a: st.hostName, b: st.guestName, p: this.moverOf(st, t) });
+    const r = resolveTaunt(t, { a: st.hostName, b: st.guestName, p: this.moverOf(st, t) });
     if (!r) return;
     // the intro shows the challenge itself; a players' start line is never a bubble (it would be one on one screen
     // only — the engine holder's intro always gets it in time, the partner's may already be over)
@@ -444,7 +433,7 @@ class FischerView {
       return;
     }
     if (t.event === 'start' && st.role !== 'spectator') return;
-    (this.profile.say as (b: unknown) => void)(r);
+    this.profile.say({ ...r, id: t.id, q: t.q });
     if (this.endSig) this.render();
   }
 
@@ -452,7 +441,12 @@ class FischerView {
     const st = this.src ? stateOf(this.src) : null;
     if (!st) return;
     this.cut?.skip();
-    this.persona.gameOverSound(r, st);
+    if (st.role === 'spectator') return void sfx('draw', 150);
+    if (!r.winner) sfx('draw', 150);
+    else if (r.winner === st.teamColor) {
+      sfx('win', 150);
+      sfx('promote', 450);
+    } else sfx('lose', 150);
   }
 
   /** Both players are here (or a local game starts): the cutscene; the engine holder holds the boss meanwhile. */
@@ -464,7 +458,7 @@ class FischerView {
     if (holder) src.g.holdBoss(true);
     this.cut?.destroy();
     const me = st.role === 'host' || st.role === 'guest' ? st.role : null;
-    const taunt = st.taunt && st.taunt.event === 'start' ? this.persona.resolve(st.taunt, { a: e.host, b: e.guest }) : null;
+    const taunt = st.taunt && st.taunt.event === 'start' ? resolveTaunt(st.taunt, { a: e.host, b: e.guest }) : null;
     const dare = taunt?.text ?? `${e.host} и ${e.guest}. Двое на одного? Честно. Почти.`;
     if (st.taunt && st.taunt.event === 'start') this.lastTaunt = { q: st.taunt.q, game: st.game };
     const team = [
@@ -472,8 +466,7 @@ class FischerView {
       { name: e.guest, me: me === 'guest' },
     ];
     this.render(false);
-    const cut = this.persona.intro({
-      game: e.game,
+    const cut = new Cutscene({
       dare,
       team,
       rematch: e.game > 0,
@@ -486,17 +479,8 @@ class FischerView {
         if (this.cut === cut) this.cut = null;
         this.profile.pwrap.style.visibility = '';
         if (holder && this.src === src) src.g.holdBoss(false);
-        if (this.persona.mode === 'fischer') sfx('start');
+        sfx('start');
         this.render();
-      },
-      onBack: () => {
-        // «Назад» in the stream warning: leave the room (the partner sees «… вышла из эфира»)
-        if (this.cut === cut) this.cut = null;
-        this.profile.pwrap.style.visibility = '';
-        if (this.src === src) {
-          this.close();
-          go('online', { online: src.kind === 'local' ? { mode: 'local', boss: 'stream' } : { mode: 'stream' } });
-        }
       },
     });
     this.cut = cut;
@@ -595,7 +579,7 @@ class FischerView {
       this.posKey = posKey;
       board.setPosition(fen, { lastMove: last, check: inCheck ? kingSquare(fen, toMove) : null, animate });
     }
-    const interactive = this.viewPly === null && this.myTurn() && !this.superseded && !this.persona.blocking();
+    const interactive = this.viewPly === null && this.myTurn() && !this.superseded;
     if (interactive !== this.interactive) {
       this.interactive = interactive;
       board.setInteractive(interactive);
@@ -615,17 +599,17 @@ class FischerView {
     } else if (st.status === 'waiting' && n === 0 && st.online) {
       status = 'Ждёт второго игрока';
     } else if (turn?.kind === 'boss') {
-      ring = this.persona.ring();
+      ring = 'var(--gold)';
       pillKind = 'boss';
       const next = this.authorAt(st, turn.ply + 1);
       const nextText = next === 'boss' ? '' : next === me ? 'после него ваш ход' : `после него ходит ${this.seatName(st, next)}`;
       if (st.status === 'boss-waiting') {
         status = COOP_STATUS_LABELS['boss-waiting'];
-        pill.push(h('span.fp', { html: this.persona.pillFace() }), status);
+        pill.push(h('span.fp', { html: fischerPortrait('neutral', { small: true }) }), status);
       } else {
         thinking = st.bossThinking;
-        status = thinking ? this.persona.thinkingText() : this.persona.turnText();
-        pill.push(h('span.fp', { html: this.persona.pillFace() }), status, nextText ? h('small', { text: ` · ${nextText}` }) : '');
+        status = thinking ? 'Фишер думает' : 'Ход Фишера';
+        pill.push(h('span.fp', { html: fischerPortrait('neutral', { small: true }) }), status, nextText ? h('small', { text: ` · ${nextText}` }) : '');
       }
     } else if (turn) {
       const seat = turn.seat ?? 'host';
@@ -644,7 +628,7 @@ class FischerView {
         ring = partnerColor(name);
         pillKind = 'partner';
         status = `Ждёт, пока сходит ${name}`;
-        pill.push(avatar(name), `Ходит ${name}`, me ? h('small', { text: ` · вы — после ${this.persona.gen}` }) : '');
+        pill.push(avatar(name), `Ходит ${name}`, me ? h('small', { text: ' · вы — после Фишера' }) : '');
       }
     }
     board.el.classList.toggle('turn', !!ring && this.viewPly === null);
@@ -661,7 +645,6 @@ class FischerView {
     if (turnKind === 'team' && this.lastTurnKind !== 'team' && phoneLayout()) this.profile.hideBubble();
     this.lastTurnKind = turnKind;
 
-    this.persona.onState(st);
     this.renderTeam(st, me);
     this.renderBanners(st, me);
     this.renderEnd(st, me);
@@ -678,7 +661,7 @@ class FischerView {
     if (!turn) return '';
     if (turn.kind === 'team') {
       if (turn.seat === seat) return isMe ? 'Ваш ход' : 'Ходит сейчас';
-      return isMe ? `вы — после ${this.persona.gen}` : `после ${this.persona.gen}`;
+      return isMe ? 'вы — после Фишера' : 'после Фишера';
     }
     const next = this.authorAt(st, turn.ply + 1);
     if (next === seat) return isMe ? 'ваш ход следующий' : 'следующий ход';
@@ -717,7 +700,7 @@ class FischerView {
   private renderBanners(st: UState, me: Seat | null) {
     const list: HTMLElement[] = [];
     const src = this.src!;
-    if (st.role === 'spectator') list.push(this.banner('Вы смотрите партию', `${st.hostName} и ${st.guestName} против ${this.persona.gen}`, [], true, undefined, 'spectator'));
+    if (st.role === 'spectator') list.push(this.banner('Вы смотрите партию', `${st.hostName} и ${st.guestName} против Фишера`, [], true, undefined, 'spectator'));
     if (st.status === 'offline') list.push(this.banner('Нет связи', st.issue ?? 'Переподключение…', [], true, 'waiting', 'offline'));
     else if (st.issue) list.push(this.banner(st.issue, null, [], true, 'waiting', 'issue'));
     if (st.online && me && !st.result) {
@@ -733,7 +716,7 @@ class FischerView {
         const bossWaiting = st.status === 'boss-waiting';
         const title = bossWaiting ? COOP_STATUS_LABELS['boss-waiting'] : `${partner} не в сети`;
         const sub = st.canTakeOver
-          ? `Не в сети ${fmtAway(st.partnerAwayMs)}. Можно доиграть одному: вы будете ходить за всю команду${me === 'guest' ? `, а ${this.persona.name} будет считать на этом устройстве` : ''}.`
+          ? `Не в сети ${fmtAway(st.partnerAwayMs)}. Можно доиграть одному: вы будете ходить за всю команду${me === 'guest' ? ', а Фишер будет считать на этом устройстве' : ''}.`
           : bossWaiting
             ? `${partner} не в сети ${fmtAway(st.partnerAwayMs)}. Партия продолжится, когда он вернётся`
             : `Не в сети ${fmtAway(st.partnerAwayMs)} · ждём переподключения…`;
@@ -748,10 +731,7 @@ class FischerView {
     clear(this.banners, ...list);
   }
 
-  private endText(st: UState, me: Seat | null): EndInfo {
-    return this.persona.endInfo(st, this.fischerEndText(st, me));
-  }
-  private fischerEndText(st: UState, me: Seat | null): EndInfo {
+  private endText(st: UState, me: Seat | null): { kind: 'win' | 'loss' | 'draw'; eyebrow: string; title: string; text: string } {
     const r = st.result!;
     const n = st.moves.length;
     const moveNo = Math.floor((n - 1) / 2) + 1;
@@ -800,8 +780,9 @@ class FischerView {
     }
     const e = this.endText(st, me);
     const tauntEnd = st.taunt && st.taunt.ply === st.moves.length && ['win', 'loss', 'resign', 'draw'].includes(st.taunt.event) ? st.taunt : null;
-    const saidText = tauntEnd ? this.persona.endSaid(tauntEnd, { a: st.hostName, b: st.guestName }) : null;
-    let rematch: EndCardOpts['rematch'] = null;
+    const said = tauntEnd ? resolveTaunt(tauntEnd, { a: st.hostName, b: st.guestName }) : null;
+    const saidText = said ? (said.quote ? `«${said.text}»` : `«${said.text}»`) : null;
+    let rematch: Parameters<typeof endOverlay>[0]['rematch'] = null;
     if (src.kind === 'local') rematch = { label: 'Реванш', disabled: false, onClick: () => src.g.rematch() };
     else if (me) {
       const partner = this.partnerName(st);
@@ -820,11 +801,10 @@ class FischerView {
     const review = () => this.review();
     const menu = () => go('menu');
     if (!dismissed) {
-      const over = this.persona.endOverlay({ ...e, said: saidText, rematch, fresh, onReview: review, onMenu: menu, onLook: () => {
+      const over = endOverlay({ ...e, said: saidText, rematch, onReview: review, onMenu: menu, onLook: () => {
         this.endDismissed = st.game;
-        this.persona.onEndClosed(st);
         this.render();
-      } }, st);
+      } });
       // rebuilds (rematch state, final line) must not replay the entry animation / confetti
       if (!fresh) {
         over.style.animation = 'none';
@@ -842,7 +822,7 @@ class FischerView {
         ? h(
             'div.fi-result',
             { role: 'status' },
-            h('b', { text: e.kind === 'win' && this.persona.mode === 'fischer' ? '★ Вы победили Фишера' : e.title }),
+            h('b', { text: e.kind === 'win' ? '★ Вы победили Фишера' : e.title }),
             h('span.muted.small', { text: e.kind === 'draw' ? e.eyebrow : e.text }),
             h('div.row', null, rb, btn('Разобрать партию', review), btn('Итог', () => {
               this.endDismissed = -1;
@@ -873,7 +853,7 @@ class FischerView {
       });
       parts.push(h('span.on-codeinfo', null, 'Код партии ', chip));
     } else parts.push(h('span', { text: 'За одним устройством' }));
-    parts.push(h('span', { text: this.persona.infoLine }));
+    parts.push(h('span', { text: 'Ничьих Фишер не предлагает' }));
     clear(this.info, ...parts);
     const net: (Node | string | null)[] = [];
     if (st.spectators > 0) net.push(h('span.on-spect', { text: `Зрителей: ${st.spectators}` }));
@@ -902,7 +882,7 @@ class FischerView {
     const st = stateOf(src);
     const pgn = src.g.pgn();
     const mt = movetext(pgn);
-    const rec = history.list().find((r) => !!r.mode && movetext(r.pgn) === mt);
+    const rec = history.list().find((r) => (r.mode === 'coop' || r.mode === 'coop-local') && movetext(r.pgn) === mt);
     go('review', { review: { pgn, gameId: rec?.id, playerColor: st.teamColor, analyse: engineState !== 'failed' } });
   }
 
@@ -943,20 +923,18 @@ function replayInfo(moves: string[]): { fen: string; last: { from: string; to: s
   }
 }
 
-export const MODE_TITLE: Record<CoopMode, string> = { fischer: 'Вдвоём против Фишера', stream: 'Вдвоём против стримера' };
-
 /** The unfinished coop game for the menu: the live one, else a saved online / one-device game. */
 export function coopContinue(): CoopContinue | null {
   const live = active?.summary();
   if (live) {
     const info = replayInfo(live.st.moves)!;
     const t = live.st.turn;
-    const who = !t ? '' : t.kind === 'boss' ? `Ход ${live.st.mode === 'stream' ? 'стримера' : 'Фишера'}` : t.mine && !live.local ? 'Ваш ход' : `Ходит ${t.name}`;
+    const who = !t ? '' : t.kind === 'boss' ? 'Ход Фишера' : t.mine && !live.local ? 'Ваш ход' : `Ходит ${t.name}`;
     return {
       fen: info.fen,
       lastMove: info.last,
       orientation: live.st.teamColor,
-      title: MODE_TITLE[live.st.mode],
+      title: 'Вдвоём против Фишера',
       meta: `${who} · ${live.local ? `${live.st.hostName} и ${live.st.guestName}` : `с ${live.st.role === 'host' ? live.st.guestName : live.st.hostName}`}`,
       savedAt: Date.now(),
       go: () => go('fischer'),
@@ -974,7 +952,7 @@ export function coopContinue(): CoopContinue | null {
       fen: info.fen,
       lastMove: info.last,
       orientation: tc,
-      title: MODE_TITLE[g.mode],
+      title: 'Вдвоём против Фишера',
       meta: `${g.partnerName ? `с ${g.partnerName} · ` : ''}код ${g.code.toUpperCase()}`,
       savedAt: g.savedAt,
       go: () => go('fischer', { fischer: { resume: g.code } }),
@@ -990,7 +968,7 @@ export function coopContinue(): CoopContinue | null {
         fen: info.fen,
         lastMove: info.last,
         orientation: tc,
-        title: MODE_TITLE[savedLocalMode(store) ?? 'fischer'],
+        title: 'Вдвоём против Фишера',
         meta: `за одним устройством · ${(loc.names ?? []).join(' и ')}`,
         savedAt: 0,
         go: () => go('fischer', { fischer: { localResume: true } }),
@@ -1019,12 +997,11 @@ export function createFischerScreen(): Screen {
         view.showEmpty();
         return;
       }
-      const mode: CoopMode = req.local?.mode ?? (req.localResume ? (savedLocalMode(store) ?? 'fischer') : 'fischer');
-      const g = new CoopLocal({ boss, catalogue: fischerCatalogue(), personas: { stream: streamPersonaConfig() }, mode, store, history, slowMs: testHook().slowMs });
+      const g = new CoopLocal({ boss, catalogue: fischerCatalogue(), store, history, slowMs: testHook().slowMs });
       view.open({ kind: 'local', g });
       if (req.localResume && g.resume()) return;
       const names = req.local?.names ?? ['Игрок 1', 'Игрок 2'];
-      g.start({ color: req.local?.color ?? 'random', names: [names[0] || 'Игрок 1', names[1] || 'Игрок 2'], mode });
+      g.start({ color: req.local?.color ?? 'random', names: [names[0] || 'Игрок 1', names[1] || 'Игрок 2'] });
       return;
     }
     if (req.resume) {
@@ -1049,13 +1026,9 @@ export function createFischerScreen(): Screen {
   return {
     el: view.el,
     show(params?: NavParams) {
-      view.setVisible(true);
       if (params?.fischer) void handle(params.fischer);
       else if (!view.src) view.showEmpty();
       else view.render(false);
-    },
-    hide() {
-      view.setVisible(false);
     },
     onKey(e) {
       if (view.onKey(e)) return true;

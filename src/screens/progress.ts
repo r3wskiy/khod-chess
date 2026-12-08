@@ -137,14 +137,7 @@ export function createProgressScreen(): Screen {
       null,
       h('td', { text: fmtDate(g.date) }),
       h('td', null, h('span.mono', { text: resultText(g.result) }), ' ', h(`span.res.res-${o}`, { text: label })),
-      g.mode === 'stream' || g.mode === 'stream-local'
-        ? h(
-            'td.num',
-            { title: `${g.mode === 'stream' ? 'Вдвоём против стримера' : 'Вдвоём против стримера, одно устройство'}${/\[Phase2Ply "/.test(g.pgn) ? ' · сигнал потерян' : ''}`, 'data-hist': g.mode },
-            /\[Phase2Ply "/.test(g.pgn) ? h('span.fi-hist.st-hist', { text: '▮▮ ', 'data-phase': '2' }) : h('span.fi-hist.st-hist', { text: '● LIVE ', 'data-phase': '1' }),
-            h('span.fi-hist.st-hist', { text: 'Стример' }),
-          )
-        : g.mode
+      g.mode
         ? h('td.num', { title: g.mode === 'coop' ? 'Вдвоём против Фишера' : 'Вдвоём против Фишера, одно устройство' }, o === 'win' ? h('span.fi-star', { text: '★ ' }) : null, h('span.fi-hist', { text: 'Фишер' }))
         : h('td.num', { text: g.level ? String(g.level) : '—' }),
       h('td.num.mono', { text: g.accuracy == null ? '—' : g.accuracy.toFixed(1) }),

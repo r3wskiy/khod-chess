@@ -13,8 +13,7 @@
     "build:web": "tsc && vite build --mode web",
     "preview:web": "vite preview --mode web --outDir dist-web",
     "icons": "node scripts/make-icons.mjs",
-    "build:e2e": "VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=off vite build --mode web --outDir dist-web-local && VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=ws://127.0.0.1:9883/mqtt,ws://127.0.0.1:9884/mqtt vite build --mode web --outDir dist-web-relay",
-    "test:stream": "node tests/stream.node.mjs"
+    "build:e2e": "VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=off vite build --mode web --outDir dist-web-local && VITE_PEER_HOST=127.0.0.1 VITE_PEER_PORT=9000 VITE_RELAY_BROKERS=ws://127.0.0.1:9883/mqtt,ws://127.0.0.1:9884/mqtt vite build --mode web --outDir dist-web-relay"
   },
   "devDependencies": {
     "@fontsource/jetbrains-mono": "^5.3.1",

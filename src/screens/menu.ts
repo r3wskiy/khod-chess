@@ -11,8 +11,6 @@ import { activeOnlineSummary } from './online.ts';
 import { readSavedBotGame } from './play.ts';
 import { coopContinue } from './fischer.ts';
 import { portrait } from '../ui/fischer.ts';
-import { streamFace } from '../ui/stream.ts';
-import { STREAM_TEXT } from '../../design/streamer.ts';
 import { clear, h, icon, plural } from '../ui/dom.ts';
 import { avatar, botFor, botIcon, fmtClock, miniBoard } from '../ui/widgets.ts';
 
@@ -140,7 +138,7 @@ function fischerContinue(): ContinueInfo | null {
     lastMove: c.lastMove,
     orientation: c.orientation,
     title: c.title,
-    iconEl: c.title.includes('стример') ? streamFace('live', 'hype', { small: true }) : portrait('neutral', true),
+    iconEl: portrait('neutral', true),
     meta: [c.meta],
     savedAt: c.savedAt,
     go: c.go,
@@ -172,20 +170,7 @@ export function createMenuScreen(): Screen {
       'div.mn-boss-acts',
       null,
       h('button.fi-gold', { type: 'button', 'data-act': 'fischer-online', text: 'Играть по сети', onclick: () => go('online', { online: { mode: 'fischer' } }) }),
-      h('button', { type: 'button', 'data-act': 'fischer-local', text: 'За одним устройством', onclick: () => go('online', { online: { mode: 'local', boss: 'fischer' } }) }),
-    ),
-  );
-  // round 6: «Стрим (хоррор)»
-  const streamCard = h(
-    'section.mn-boss.stream',
-    { 'data-tile': 'stream', 'aria-label': STREAM_TEXT.mode.title },
-    streamFace('live', 'hype', { small: true }),
-    h('div', null, h('h2', null, STREAM_TEXT.mode.title, h('span.fi-new', { text: STREAM_TEXT.mode.pill })), h('p', { text: `${STREAM_TEXT.mode.sub} Пугающие образы и мерцание — перед стартом можно включить «Без мерцания».` })),
-    h(
-      'div.mn-boss-acts',
-      null,
-      h('button.st-btn', { type: 'button', 'data-act': 'stream-online', text: 'Играть по сети', onclick: () => go('online', { online: { mode: 'stream' } }) }),
-      h('button', { type: 'button', 'data-act': 'stream-local', text: 'За одним устройством', onclick: () => go('online', { online: { mode: 'local', boss: 'stream' } }) }),
+      h('button', { type: 'button', 'data-act': 'fischer-local', text: 'За одним устройством', onclick: () => go('online', { online: { mode: 'local' } }) }),
     ),
   );
   const stack = h('span.mn-stack', { 'aria-hidden': 'true' }, ...BOTS.map((b) => botIcon(b.level)));
@@ -269,7 +254,6 @@ export function createMenuScreen(): Screen {
     h('div.mn-hello', null, hello, h('p', { text: 'Шахматы, которые учат на ваших ошибках' })),
     cont,
     bossCard,
-    streamCard,
     tiles,
     foot,
   );

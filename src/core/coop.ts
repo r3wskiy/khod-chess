@@ -26,7 +26,6 @@
  */
 import { Chess } from 'chess.js';
 import type { BossPlayer, MoveVerdict } from './boss.ts';
-import { hangsAfter, isSoundSacrifice, rookMove } from './tactics.ts';
 import { isCancelled } from './engine.ts';
 import { Emitter, type GameOverReason } from './game.ts';
 import type { GameHistory } from './history.ts';
@@ -76,70 +75,6 @@ export const BOSS_NAME = 'Фишер';
 /** PGN tag of the boss = design/fischer.ts FISCHER_PROFILE.pgnName («имя движка оставить честным»). */
 export const BOSS_PGN_NAME = 'Stockfish 18 («Бобби Фишер», полная сила)';
 export const LOCAL_NAMES: [string, string] = ['Игрок 1', 'Игрок 2'];
-
-/**
- * Boss persona of a coop room (round 6). The host chooses it at creation and announces it in its presence (`md`),
- * so the partner just types the code (both modes share the coop code class and the `f-` room). Old clients
- * (≤ 1.2) see no `md` → Fischer.
- */
-export type CoopMode = 'fischer' | 'stream';
-export const COOP_MODES: CoopMode[] = ['fischer', 'stream'];
-const MODE_WIRE: Record<CoopMode, string | null> = { fischer: null, stream: 's' };
-const modeFromWire = (x: unknown): CoopMode | null => (x === undefined || x === null ? null : x === 's' ? 'stream' : null);
-
-/** What the core needs to know about a persona. Everything is optional: the default is Fischer. */
-export interface CoopPersonaConfig {
-  catalogue?: TauntCatalogue;
-  /** display name of the boss (move events, turn) */
-  bossName?: string;
-  /** PGN tag of the boss */
-  pgnName?: string;
-  /** PGN Event (online / one device) */
-  pgnEvent?: string;
-  pgnEventLocal?: string;
-  /** history `mode` of an online / one-device game */
-  historyMode?: HistoryMode;
-  historyModeLocal?: HistoryMode;
-  /** stage 2 starts with the first team move of this class (null = never) */
-  escalateOn?: MoveClass | null;
-  /** react to the boss's own moves too (rook / sacrifice / capture taunts) */
-  bossReactions?: boolean;
-  /** minimum time from the stage switch to the boss's next move (the transition storyboard), ms */
-  stageHoldMs?: number;
-  /** publish the classification of every team ply (also when the catalogue stays silent) */
-  publishVerdicts?: boolean;
-}
-export type HistoryMode = 'coop' | 'coop-local' | 'stream' | 'stream-local';
-interface PersonaResolved {
-  catalogue: TauntCatalogue | undefined;
-  bossName: string;
-  pgnName: string;
-  pgnEvent: string;
-  pgnEventLocal: string;
-  historyMode: HistoryMode;
-  historyModeLocal: HistoryMode;
-  escalateOn: MoveClass | null;
-  bossReactions: boolean;
-  stageHoldMs: number;
-  publishVerdicts: boolean;
-}
-function resolvePersona(base: { catalogue?: TauntCatalogue; bossName?: string }, mode: CoopMode, cfg: CoopPersonaConfig | undefined): PersonaResolved {
-  const fischer = mode === 'fischer';
-  const c = cfg ?? {};
-  return {
-    catalogue: c.catalogue ?? (fischer ? base.catalogue : undefined),
-    bossName: c.bossName ?? (fischer ? (base.bossName ?? BOSS_NAME) : 'Босс'),
-    pgnName: c.pgnName ?? BOSS_PGN_NAME,
-    pgnEvent: c.pgnEvent ?? 'Вдвоём против Фишера',
-    pgnEventLocal: c.pgnEventLocal ?? 'Вдвоём против Фишера (одно устройство)',
-    historyMode: c.historyMode ?? 'coop',
-    historyModeLocal: c.historyModeLocal ?? 'coop-local',
-    escalateOn: c.escalateOn ?? null,
-    bossReactions: !!c.bossReactions,
-    stageHoldMs: Math.max(0, c.stageHoldMs ?? 0),
-    publishVerdicts: !!c.publishVerdicts,
-  };
-}
 
 const moverOf = (ply: number): Color => (ply % 2 === 0 ? 'w' : 'b');
 const other = (c: Color): Color => (c === 'w' ? 'b' : 'w');
@@ -224,13 +159,8 @@ export type GamePhase = 'opening' | 'middlegame' | 'endgame';
  * `slow` — the player to move has been thinking > 30 s. `start` — both players are here (once per game).
  * Ends: `win` (team won), `loss` (boss mated the team), `resign` (team resigned), `draw`.
  */
-export type TauntEvent =
-  | 'start' | 'move' | 'check' | 'queen' | 'castle' | 'winning' | 'losing' | 'slow' | 'win' | 'loss' | 'resign' | 'draw'
-  /** round 6: a rook move (team or boss), the boss's sound sacrifice, the boss took a piece */
-  | 'rook' | 'sacrifice' | 'capture';
-export const TAUNT_EVENTS: TauntEvent[] = ['start', 'move', 'check', 'queen', 'castle', 'winning', 'losing', 'slow', 'win', 'loss', 'resign', 'draw', 'rook', 'sacrifice', 'capture'];
-/** Events about the boss's own move (only with `bossReactions`). */
-export const BOSS_MOVE_EVENTS: readonly TauntEvent[] = ['rook', 'sacrifice', 'capture'];
+export type TauntEvent = 'start' | 'move' | 'check' | 'queen' | 'castle' | 'winning' | 'losing' | 'slow' | 'win' | 'loss' | 'resign' | 'draw';
+export const TAUNT_EVENTS: TauntEvent[] = ['start', 'move', 'check', 'queen', 'castle', 'winning', 'losing', 'slow', 'win', 'loss', 'resign', 'draw'];
 
 export interface TauntContext {
   event: TauntEvent;
@@ -249,14 +179,6 @@ export interface TauntContext {
   /** the last ≤ 32 lines of this game with the ply they were said at, oldest first (persisted: survives reloads and
    *  engine hand-overs — e.g. for «a quote at most once per N plies») */
   said?: readonly SaidLine[];
-  /** persona stage (1 until the escalation; 2 after it) */
-  stage?: 1 | 2;
-  /** every event that matches this moment (the core's `event` is the Fischer priority pick among them) */
-  candidates?: readonly TauntEvent[];
-  /** a rook move: 'loud' (capture, check, sacrifice, 7th rank, open file) or 'quiet' */
-  rook?: 'loud' | 'quiet' | null;
-  /** whose move this reacts to */
-  by?: 'team' | 'boss' | null;
 }
 export interface SaidLine {
   id: string;
@@ -265,7 +187,7 @@ export interface SaidLine {
 }
 export const SAID_MAX = 32;
 /** Team-move reaction events (said by the engine holder at the start of the boss turn, `ply` = the boss's ply). */
-export const REACTION_EVENTS: readonly TauntEvent[] = ['move', 'check', 'queen', 'castle', 'winning', 'losing', 'rook'];
+export const REACTION_EVENTS: readonly TauntEvent[] = ['move', 'check', 'queen', 'castle', 'winning', 'losing'];
 /** DESIGN: «team_winning / team_losing … не чаще раза в 10 ходов». */
 export const SWING_GAP_PLIES = 20;
 const cleanSaid = (x: unknown): SaidLine[] =>
@@ -282,11 +204,8 @@ const lastSwingPly = (log: readonly SaidLine[]): number | null => {
   for (let i = log.length - 1; i >= 0; i--) if (log[i].event === 'winning' || log[i].event === 'losing') return log[i].ply;
   return null;
 };
-/**
- * The persona's catalogue (design/fischer.ts): candidate line ids for a situation (null / [] = stay silent). It may
- * also answer `{event, ids}` to say a line for another matching event (one of `ctx.candidates`).
- */
-export type TauntCatalogue = (ctx: TauntContext) => string | readonly string[] | { event: TauntEvent; ids: string | readonly string[] } | null | undefined;
+/** The persona's catalogue (design/fischer.ts): candidate line ids for a situation (null / [] = stay silent). */
+export type TauntCatalogue = (ctx: TauntContext) => string | readonly string[] | null | undefined;
 
 export const TAUNT_ID_RE = /^[a-z0-9][a-z0-9_.-]{0,31}$/i;
 export interface Taunt {
@@ -301,10 +220,6 @@ export interface Taunt {
 
 /** Pick a line: candidates from the catalogue minus the last one; null if nothing is left. */
 export function pickTaunt(catalogue: TauntCatalogue | undefined, ctx: TauntContext, random: () => number = Math.random): string | null {
-  return pickTauntEx(catalogue, ctx, random)?.id ?? null;
-}
-/** pickTaunt + the event the line is for (the catalogue may pick another matching event). */
-export function pickTauntEx(catalogue: TauntCatalogue | undefined, ctx: TauntContext, random: () => number = Math.random): { id: string; event: TauntEvent } | null {
   if (!catalogue) return null;
   let raw: unknown;
   try {
@@ -312,38 +227,11 @@ export function pickTauntEx(catalogue: TauntCatalogue | undefined, ctx: TauntCon
   } catch {
     return null;
   }
-  let event = ctx.event;
-  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    const o = raw as { event?: unknown; ids?: unknown };
-    if (!TAUNT_EVENTS.includes(o.event as TauntEvent)) return null;
-    event = o.event as TauntEvent;
-    raw = o.ids;
-  }
   const list = (typeof raw === 'string' ? [raw] : Array.isArray(raw) ? raw : []).filter(
     (x): x is string => typeof x === 'string' && TAUNT_ID_RE.test(x) && x !== ctx.lastId,
   );
   if (!list.length) return null;
-  return { id: list[Math.min(list.length - 1, Math.floor(random() * list.length))], event };
-}
-
-/** Matching events of a team move beyond the core pick (round 6): a rook move. */
-export function teamMoveCandidates(fenBefore: string, uci: string, event: TauntEvent): { candidates: TauntEvent[]; rook: 'loud' | 'quiet' | null } {
-  const rook = rookMove(fenBefore, uci);
-  const candidates: TauntEvent[] = [event];
-  if (event !== 'move') candidates.push('move');
-  if (rook) candidates.push('rook');
-  return { candidates, rook };
-}
-
-/** Events of a boss move: rook move, capture, and (when the hung material is ≥ 2 pawns) a sacrifice candidate. */
-export function bossMoveFacts(fenBefore: string, uci: string): { rook: 'loud' | 'quiet' | null; capture: boolean; hangs: number; check: boolean } {
-  try {
-    const c = new Chess(fenBefore);
-    const mv = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
-    return { rook: rookMove(fenBefore, uci), capture: !!mv.captured, hangs: hangsAfter(fenBefore, uci), check: /[+#]$/.test(mv.san) };
-  } catch {
-    return { rook: null, capture: false, hangs: 0, check: false };
-  }
+  return list[Math.min(list.length - 1, Math.floor(random() * list.length))];
 }
 
 const PIECE_VALUE: Record<string, number> = { p: 0, n: 3, b: 3, r: 5, q: 9, k: 0 };
@@ -385,7 +273,7 @@ export function endEvent(r: OnlineResult, teamColor: Color): TauntEvent {
 }
 
 /** PGN of a coop game (team names joined by « и »). */
-export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: string[]; /** PGN tag of the boss (default BOSS_PGN_NAME) */ bossName?: string; result: OnlineResult | null; game?: number; event?: string; /** extra tags (e.g. Phase2Ply) */ tags?: Record<string, string> }): string {
+export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: string[]; /** PGN tag of the boss (default BOSS_PGN_NAME) */ bossName?: string; result: OnlineResult | null; game?: number; event?: string }): string {
   const c = new Chess();
   for (const u of o.moves) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] });
   const d = new Date();
@@ -399,7 +287,6 @@ export function coopPgn(o: { moves: readonly string[]; teamColor: Color; team: s
   c.setHeader('Black', o.teamColor === 'b' ? team : boss);
   c.setHeader('Result', o.result?.result ?? '*');
   if (o.result) c.setHeader('Termination', REASON_RU[o.result.reason] ?? o.result.reason);
-  for (const [k, v] of Object.entries(o.tags ?? {})) c.setHeader(k, pgnTagValue(v));
   return c.pgn();
 }
 const REASON_RU: Partial<Record<GameOverReason, string>> = {
@@ -442,12 +329,6 @@ export interface CoopPresence {
   tn: Taunt | null;
   /** engine holder: ply the boss is thinking at */
   th: number | null;
-  /** host: the persona of the room (null = Fischer / unknown) */
-  md?: CoopMode | null;
-  /** engine holder: stage 2 started at this ply (null = stage 1) */
-  ph?: number | null;
-  /** engine holder: the last classified team ply [ply, class] (personas with publishVerdicts) */
-  vd?: [number, MoveClass] | null;
 }
 
 export const COOP_MAX_PRESENCE_BYTES = 4096;
@@ -517,22 +398,15 @@ export function parseCoopPresence(raw: unknown): CoopPresence | null {
     ep,
     tn,
     th: isInt(r.th, 0, MAX_PLIES) ? r.th : null,
-    md: modeFromWire(r.md),
-    ph: isInt(r.ph, 1, MAX_PLIES) ? r.ph : null,
-    vd: Array.isArray(r.vd) && r.vd.length === 2 && isInt(r.vd[0], 1, MAX_PLIES) && typeof r.vd[1] === 'string' && MOVE_CLASSES_SET.has(r.vd[1]) ? [r.vd[0], r.vd[1] as MoveClass] : null,
   };
 }
 
 /** CoopPresence → wire form (packed moves and epochs). */
 export function wireCoopPresence(p: CoopPresence): Record<string, unknown> {
-  const { moves, ep, tn, md, ph, vd, ...rest } = p;
+  const { moves, ep, tn, ...rest } = p;
   const out: Record<string, unknown> = { ...rest, mv: encodeMoves(moves) };
-  if (md && MODE_WIRE[md]) out.md = MODE_WIRE[md];
-  // Every transport MERGES presence patches ({...own, ...patch}), so a game-scoped key that is cleared must be sent
-  // as an explicit null / [] — an omitted key would keep its value from the previous game (BUG-042: a stale phase,
-  // verdict, takeover epoch or taunt leaking into a rematch).
-  out.ph = ph || null;
-  out.vd = vd || null;
+  // Transports MERGE presence patches, so a cleared game-scoped key must go out as an explicit [] / null:
+  // an omitted key would keep its value from the previous game (BUG-042: stale takeover/taunt in a rematch).
   out.ep = ep.map((e) => [e.at, SEATS.indexOf(e.eng), e.solo ? SEATS.indexOf(e.solo) + 1 : 0]);
   out.tn = tn ? { q: tn.q, p: tn.ply, id: tn.id, e: tn.event, ...(tn.moveClass ? { c: tn.moveClass } : {}) } : null;
   return out;
@@ -598,14 +472,6 @@ export interface CoopState {
   verdicts: Record<number, MoveClass>;
   /** the game ended by a resignation: the seat that resigned (null = unknown / not a resignation) */
   resignedBy: Seat | null;
-  /** the room's persona (guest: as announced by the host; 'fischer' until known) */
-  mode: CoopMode;
-  /** the guest has seen the host's announcement (or this client is the host) */
-  modeKnown: boolean;
-  /** persona stage: 2 from the first team blunder on (irreversible within the game) */
-  stage: 1 | 2;
-  /** stage 2 started at this ply (null = stage 1) */
-  stageAt: number | null;
   /** who runs the engine now / who plays all team moves (null = both, alternating) */
   engineHolder: Seat;
   solo: Seat | null;
@@ -654,10 +520,6 @@ export interface CoopEvents {
   epoch: Epoch;
   role: CoopRole;
   superseded: void;
-  /** the persona stage changed live (stage 2 from ply `at`) — both clients play the transition */
-  stage: { stage: 1 | 2; at: number | null; game: number };
-  /** the guest learnt the room's persona from the host */
-  mode: CoopMode;
 }
 
 export interface CoopOptions {
@@ -668,8 +530,6 @@ export interface CoopOptions {
   /** finished games are written here once per game (both players) */
   history?: GameHistory | null;
   bossName?: string;
-  /** personas by mode (Fischer falls back to `catalogue` / `bossName`) */
-  personas?: Partial<Record<CoopMode, CoopPersonaConfig>>;
   /** partner missing this long → 'partner-away' (default 5000) */
   disconnectMs?: number;
   heartbeatMs?: number;
@@ -720,9 +580,6 @@ interface CoopSaved {
   verdicts: Record<number, MoveClass>;
   result: EndedResult | null;
   savedAt: number;
-  mode?: CoopMode;
-  modeKnown?: boolean;
-  stageAt?: number | null;
 }
 interface CoopSavedAll {
   cid: string;
@@ -741,7 +598,6 @@ export interface SavedCoopGame {
   plies: number;
   savedAt: number;
   over: boolean;
-  mode: CoopMode;
 }
 /** Saved coop games (newest first) — for a «Продолжить» list. */
 export function savedCoopGames(store: KeyValueStore): SavedCoopGame[] {
@@ -749,7 +605,7 @@ export function savedCoopGames(store: KeyValueStore): SavedCoopGame[] {
   if (!all || !Array.isArray(all.games)) return [];
   return all.games
     .filter((g) => g && typeof g.code === 'string')
-    .map((g) => ({ code: g.code, role: g.role, partnerName: g.partnerName ?? '', plies: g.moves?.length ?? 0, savedAt: g.savedAt ?? 0, over: !!g.result, mode: COOP_MODES.includes(g.mode as CoopMode) ? (g.mode as CoopMode) : 'fischer' }))
+    .map((g) => ({ code: g.code, role: g.role, partnerName: g.partnerName ?? '', plies: g.moves?.length ?? 0, savedAt: g.savedAt ?? 0, over: !!g.result }))
     .sort((a, b) => b.savedAt - a.savedAt);
 }
 
@@ -757,13 +613,9 @@ export class CoopGame extends Emitter<CoopEvents> {
   private transport: RoomTransport;
   private store: KeyValueStore;
   private boss: BossPlayer | null;
+  private catalogue: TauntCatalogue | undefined;
   private history: GameHistory | null;
-  private personaBase: { catalogue?: TauntCatalogue; bossName?: string };
-  private personaCfg: Partial<Record<CoopMode, CoopPersonaConfig>>;
-  private mode: CoopMode = 'fischer';
-  private modeKnown = false;
-  private persona: PersonaResolved;
-  private stageAt: number | null = null;
+  private bossName: string;
   private disconnectMs: number;
   private heartbeatMs: number;
   private tickMs: number;
@@ -839,20 +691,15 @@ export class CoopGame extends Emitter<CoopEvents> {
   private prefetched = '';
   private lastThinking = false;
   private lastTurnEmit = '';
-  /** when this client switched to stage 2 (holder: the boss's next move waits for the transition) */
-  private stageSwitchedAt = 0;
-  private lastVerdict: [number, MoveClass] | null = null;
-  private specStageAt: number | null = null;
 
   constructor(transport: RoomTransport, opts: CoopOptions = {}) {
     super();
     this.transport = transport;
     this.store = opts.store ?? createMemoryStore();
     this.boss = opts.boss ?? null;
+    this.catalogue = opts.catalogue;
     this.history = opts.history ?? null;
-    this.personaBase = { catalogue: opts.catalogue, bossName: opts.bossName };
-    this.personaCfg = opts.personas ?? {};
-    this.persona = resolvePersona(this.personaBase, 'fischer', this.personaCfg.fischer);
+    this.bossName = opts.bossName ?? BOSS_NAME;
     this.disconnectMs = opts.disconnectMs ?? 5000;
     this.heartbeatMs = opts.heartbeatMs ?? 2000;
     this.tickMs = opts.tickMs ?? 250;
@@ -867,13 +714,11 @@ export class CoopGame extends Emitter<CoopEvents> {
   // ---------------------------------------------------------------- lifecycle
 
   /** Create a game as host (runs the boss). Returns the code. */
-  async create(opts: { name: string; color?: Color | 'random'; code?: string; mode?: CoopMode }): Promise<string> {
-    if (!this.boss) throw new Error(`Движок недоступен — ${resolvePersona(this.personaBase, opts.mode ?? 'fischer', this.personaCfg[opts.mode ?? 'fischer']).bossName} не может играть`);
+  async create(opts: { name: string; color?: Color | 'random'; code?: string }): Promise<string> {
+    if (!this.boss) throw new Error('Движок недоступен — Фишер не может играть');
     const code = opts.code ? normalizeCode(opts.code) : generateCode(secureRandom, 'coop');
     if (!code) throw new Error('Неверный код партии');
     this.reset(code);
-    this.setMode(opts.mode ?? 'fischer');
-    this.modeKnown = true;
     this.role = 'host';
     this.name = cleanName(opts.name) || 'Игрок';
     this.tc0 = opts.color === 'w' || opts.color === 'b' ? opts.color : secureRandom() < 0.5 ? 'w' : 'b';
@@ -939,19 +784,8 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.room = null;
   }
 
-  private setMode(m: CoopMode) {
-    this.mode = COOP_MODES.includes(m) ? m : 'fischer';
-    this.persona = resolvePersona(this.personaBase, this.mode, this.personaCfg[this.mode]);
-  }
-  /** The room's persona (guest: 'fischer' until the host's presence says otherwise). */
-  getMode(): CoopMode {
-    return this.mode;
-  }
-
   private reset(code: string) {
     this.code = code;
-    this.setMode('fischer');
-    this.modeKnown = false;
     this.since = Date.now();
     this.left = false;
     this.issue = null;
@@ -984,9 +818,6 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.verdicts = {};
     this.result = null;
     this.seenLive = false;
-    this.stageAt = null;
-    this.stageSwitchedAt = 0;
-    this.lastVerdict = null;
     this.trend = { state: 'even' };
     this.slowTaunted = -1;
     this.announcedRematch = null;
@@ -1025,11 +856,6 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.endTaunt = typeof s.endTaunt === 'number' ? s.endTaunt : -1;
     this.met = typeof s.met === 'number' ? s.met : -1;
     this.verdicts = s.verdicts && typeof s.verdicts === 'object' ? { ...s.verdicts } : {};
-    this.setMode(COOP_MODES.includes(s.mode as CoopMode) ? (s.mode as CoopMode) : 'fischer');
-    this.modeKnown = !!s.modeKnown || this.role === 'host';
-    // the screen opened the room before the record was read: tell it the saved persona at once
-    if (this.mode !== 'fischer') this.emit('mode', this.mode);
-    this.stageAt = isInt(s.stageAt, 1, MAX_PLIES) && s.stageAt <= this.moves.length ? s.stageAt : null;
     const r = s.result;
     if (r && typeof r === 'object' && isInt(r.ply, 0, MAX_PLIES) && r.ply <= this.moves.length) {
       this.result = { ...r };
@@ -1110,7 +936,7 @@ export class CoopGame extends Emitter<CoopEvents> {
     return tc ? authorOf(ply, tc, this.curGame(), this.curEpochs()) : null;
   }
   private nameOf(a: Author): string {
-    if (a === 'boss') return this.persona.bossName;
+    if (a === 'boss') return this.bossName;
     if (this.role === 'spectator') return (a === 'host' ? this.spec.host?.name : this.spec.guest?.name) ?? '';
     return a === this.role ? this.name : this.partnerName;
   }
@@ -1137,22 +963,7 @@ export class CoopGame extends Emitter<CoopEvents> {
   }
   pgn(): string {
     const st = this.getState();
-    const tags: Record<string, string> = {};
-    if (st.stageAt !== null) tags.Phase2Ply = String(st.stageAt);
-    const fischer = this.mode === 'fischer' && !this.personaCfg.fischer;
-    return coopPgn({
-      moves: st.moves,
-      teamColor: st.teamColor ?? 'w',
-      team: [st.hostName, st.guestName],
-      result: st.result,
-      game: st.game,
-      ...(fischer ? {} : { bossName: this.persona.pgnName, event: this.persona.pgnEvent }),
-      tags,
-    });
-  }
-  /** Stage of the game shown (spectators: the holders' announcement). */
-  private curStageAt(): number | null {
-    return this.role === 'spectator' ? this.specStageAt : this.stageAt;
+    return coopPgn({ moves: st.moves, teamColor: st.teamColor ?? 'w', team: [st.hostName, st.guestName], result: st.result, game: st.game });
   }
 
   private memo: { moves: string[]; chess: Chess } = { moves: [], chess: new Chess() };
@@ -1237,10 +1048,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       bossThinking: this.bossThinkingNow(),
       verdicts: { ...this.verdicts },
       resignedBy: this.resignedBy(),
-      mode: this.mode,
-      modeKnown: this.modeKnown,
-      stage: this.curStageAt() !== null ? 2 : 1,
-      stageAt: this.curStageAt(),
       engineHolder: e.eng,
       solo: e.solo,
       canTakeOver: this.canTakeOver(now),
@@ -1362,9 +1169,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       ep: player ? this.epochs : [],
       tn: player ? this.taunt : null,
       th: player ? this.thinkingPly : null,
-      md: this.role === 'host' ? this.mode : null,
-      ph: player ? this.stageAt : null,
-      vd: player ? this.lastVerdict : null,
     };
   }
 
@@ -1520,16 +1324,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       this.partnerName = p.name;
       changed = true;
     }
-    if (this.role === 'guest' && p.role === 'host') {
-      const m = p.md ?? 'fischer';
-      if (m !== this.mode || !this.modeKnown) {
-        const was = this.mode;
-        this.setMode(m);
-        this.modeKnown = true;
-        changed = true;
-        if (m !== was || m !== 'fischer') this.emit('mode', m);
-      }
-    }
     if (this.role === 'guest' && p.tc0 && p.tc0 !== this.tc0 && (this.moves.length === 0 || this.restoring)) {
       this.tc0 = p.tc0;
       changed = true;
@@ -1543,8 +1337,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       if (this.mergeMoves(p)) changed = true;
       if (this.restoring && isPrefix(p.moves, this.moves)) this.restoring = false;
       if (this.mergeTaunt(p)) changed = true;
-      if (this.mergeStage(p)) changed = true;
-      this.mergeVerdict(p);
       this.computeResult();
       if (this.result && this.rematchGame === this.game && p.rematch === this.game) {
         this.startGame(this.game + 1);
@@ -1633,8 +1425,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       this.memo = { moves: [], chess: new Chess() };
       for (const k of Object.keys(this.verdicts)) if (Number(k) > keep) delete this.verdicts[Number(k)];
       if (this.resignPly !== null && this.resignPly > keep) this.resignPly = null;
-      // the escalating blunder was in the losing branch: it never happened
-      if (this.stageAt !== null && this.stageAt > keep) this.stageAt = null;
       if (this.result && this.result.ply > keep) {
         // a finished game re-opens (its end was in the losing branch)
         this.result = null;
@@ -1692,35 +1482,11 @@ export class CoopGame extends Emitter<CoopEvents> {
   private mergeTaunt(p: CoopPresence): boolean {
     const t = p.tn;
     if (!t || (this.taunt && t.q <= this.taunt.q)) return false;
-    const holderEver = this.holderEver(p.role as Seat);
+    const partner = p.role as Seat;
+    const holderEver = partner === 'host' || this.epochs.some((e) => e.eng === partner);
     if (!holderEver || t.ply > Math.max(this.moves.length, p.moves.length)) return false;
     this.setTaunt(t);
     return true;
-  }
-
-  /** The partner computes (or computed) the boss in this game. */
-  private holderEver(seat: Seat): boolean {
-    return seat === 'host' || this.epochs.some((e) => e.eng === seat);
-  }
-
-  /** Stage 2 announced by an engine holder: the earliest consistent announcement wins (irreversible otherwise). */
-  private mergeStage(p: CoopPresence): boolean {
-    const at = p.ph ?? null;
-    if (at === null || !this.holderEver(p.role as Seat)) return false;
-    if (at > Math.max(this.moves.length, p.moves.length)) return false;
-    if (this.stageAt !== null && at >= this.stageAt) return false;
-    // the blunder must be in our common history
-    if (at <= p.moves.length && at <= this.moves.length && !isPrefix(this.moves.slice(0, at), p.moves)) return false;
-    this.stageAt = at;
-    this.emit('stage', { stage: 2, at, game: this.game });
-    return true;
-  }
-  private mergeVerdict(p: CoopPresence) {
-    const v = p.vd;
-    if (!v || !this.holderEver(p.role as Seat) || this.verdicts[v[0]] === v[1]) return;
-    if (v[0] > Math.max(this.moves.length, p.moves.length)) return;
-    this.verdicts[v[0]] = v[1];
-    this.persist();
   }
 
   private setTaunt(t: Taunt) {
@@ -1785,7 +1551,7 @@ export class CoopGame extends Emitter<CoopEvents> {
     const hist = all.hist && typeof all.hist === 'object' ? all.hist : {};
     const key = `${this.code}:${this.game}`;
     const st = this.getState();
-    const rec = { pgn: this.pgn(), result: st.result!.result, reason: st.result!.reason, playerColor: st.teamColor ?? 'w', plies: st.moves.length, mode: this.persona.historyMode };
+    const rec = { pgn: this.pgn(), result: st.result!.result, reason: st.result!.reason, playerColor: st.teamColor ?? 'w', plies: st.moves.length, mode: 'coop' as const };
     try {
       if (hist[key]) this.history.update(hist[key], rec);
       else {
@@ -1909,14 +1675,7 @@ export class CoopGame extends Emitter<CoopEvents> {
       await this.react(job);
       if (this.stale(job)) return;
       const fen = this.pos().fen();
-      const switching = this.stageAt !== null && this.stageAt === job.ply && this.persona.stageHoldMs > 0;
-      const uci = await boss.move(fen, {
-        signal: job.ac.signal,
-        startedAt: switching && this.stageSwitchedAt ? this.stageSwitchedAt : startedAt,
-        // only staged personas pick a stage strength (Fischer: the boss's own full strength)
-        ...(this.persona.escalateOn ? { stage: this.stageAt !== null ? 2 : 1 } : {}),
-        ...(switching ? { minDelayMs: this.persona.stageHoldMs } : {}),
-      });
+      const uci = await boss.move(fen, { signal: job.ac.signal, startedAt });
       if (this.stale(job)) return;
       if (!uci || !UCI_RE.test(uci)) throw new Error('no boss move');
       const c = this.pos();
@@ -1932,9 +1691,8 @@ export class CoopGame extends Emitter<CoopEvents> {
       this.thinkingPly = null;
       this.moves.push(real);
       this.bump();
-      this.emit('move', { uci: real, san: mv.san, ply: this.moves.length, color: mv.color, by: 'boss', name: this.persona.bossName, mine: false });
+      this.emit('move', { uci: real, san: mv.san, ply: this.moves.length, color: mv.color, by: 'boss', name: this.bossName, mine: false });
       this.afterChange();
-      if (this.persona.bossReactions && !this.result) void this.bossReact(fen, real, this.moves.length, this.game);
     } catch (e) {
       if (this.bossJob === job) {
         this.bossJob = null;
@@ -1963,57 +1721,18 @@ export class CoopGame extends Emitter<CoopEvents> {
     this.reacted = n;
     const seat = authorOf(n - 1, tc, this.game, this.epochs) as Seat;
     const ev = teamMoveEvent(mv, verdict, this.trend, { ply: n, lastSwing: lastSwingPly(this.said) });
-    // the line for this move is still a stage-1 line (e.g. the cut-off «Чат, вы видели эт—» of the escalating blunder)
-    const stage: 1 | 2 = this.stageAt !== null ? 2 : 1;
-    if (verdict && this.persona.escalateOn && verdict.cls === this.persona.escalateOn && this.stageAt === null) {
-      this.stageAt = n;
-      this.stageSwitchedAt = Date.now();
-      this.emit('stage', { stage: 2, at: n, game: this.game });
-    }
-    if (verdict && this.persona.publishVerdicts) {
-      this.lastVerdict = [n, verdict.cls];
-      this.verdicts[n] = verdict.cls;
-    }
-    const extra = this.persona.bossReactions || this.persona.escalateOn ? { stage, ...teamMoveCandidates(fenBefore, uci, ev), by: 'team' as const } : { stage };
-    if (!this.say(ev, verdict?.cls ?? null, this.nameOf(seat), extra) && verdict) {
+    if (!this.say(ev, verdict?.cls ?? null, this.nameOf(seat)) && verdict) {
       // silent catalogue: still share the classification
       this.verdicts[n] = verdict.cls;
       this.persist();
-      if (this.lastVerdict?.[0] === n || this.stageAt === n) this.bump();
     }
-  }
-
-  /** Engine holder, after its own move (personas with bossReactions): rook / sacrifice / capture lines. */
-  private async bossReact(fenBefore: string, uci: string, n: number, game: number) {
-    const f = bossMoveFacts(fenBefore, uci);
-    const tc = this.teamColor();
-    if (!tc) return;
-    const bossColor: Color = tc === 'w' ? 'b' : 'w';
-    let sacrifice = false;
-    if (f.hangs >= 2 && this.boss?.classify) {
-      const v = await this.boss.classify(fenBefore, uci);
-      if (v) sacrifice = isSoundSacrifice(f.hangs, v.evalBefore, v.evalAfter, bossColor);
-    }
-    if (this.left || this.game !== game || this.moves.length !== n || this.result || !this.isHolder()) return;
-    const candidates: TauntEvent[] = [];
-    if (sacrifice) candidates.push('sacrifice');
-    if (f.rook) candidates.push('rook');
-    if (f.capture) candidates.push('capture');
-    if (!candidates.length) return;
-    this.say(candidates[0], null, null, { stage: this.stageAt !== null ? 2 : 1, candidates, rook: f.rook, by: 'boss' });
-    this.afterSync();
   }
 
   /** Engine holder: pick a line and publish it. Returns true if a line was said. */
-  private say(event: TauntEvent, moveClass: MoveClass | null, mover: string | null, extra: Partial<TauntContext> = {}): boolean {
+  private say(event: TauntEvent, moveClass: MoveClass | null, mover: string | null): boolean {
     const tc = this.teamColor();
     if (!tc) return false;
     const ctx: TauntContext = {
-      stage: this.stageAt !== null ? 2 : 1,
-      candidates: [event],
-      rook: null,
-      by: null,
-      ...extra,
       event,
       moveClass,
       phase: phaseOf(this.pos()),
@@ -2025,10 +1744,10 @@ export class CoopGame extends Emitter<CoopEvents> {
       recentIds: [...this.recent],
       said: [...this.said],
     };
-    const pick = pickTauntEx(this.persona.catalogue, ctx, this.random);
-    if (!pick) return false;
+    const id = pickTaunt(this.catalogue, ctx, this.random);
+    if (!id) return false;
     const q = Math.max(this.taunt?.q ?? 0, this.tauntSeen) + 1;
-    this.setTaunt({ q, ply: this.moves.length, id: pick.id, event: pick.event, moveClass });
+    this.setTaunt({ q, ply: this.moves.length, id, event, moveClass });
     this.bump();
     return true;
   }
@@ -2100,24 +1819,6 @@ export class CoopGame extends Emitter<CoopEvents> {
         this.emit('move', { uci: m, san: mv.san, ply: i + 1, color: mv.color, by, name: this.nameOf(by), mine: false });
       }
     }
-    // stage: the earliest announcement of an engine holder
-    let sa: number | null = null;
-    for (const p of [h, g]) {
-      if (!p || p.game !== h.game || !p.ph) continue;
-      if (p === g && !epochs.some((e) => e.eng === 'guest')) continue;
-      if (sa === null || p.ph < sa) sa = p.ph;
-    }
-    if (h.game !== prevGame && prevGame !== undefined) this.specStageAt = null;
-    if (sa !== this.specStageAt) {
-      const was = this.specStageAt;
-      this.specStageAt = sa;
-      if (sa !== null && was === null && this.seenLive) this.emit('stage', { stage: 2, at: sa, game: h.game });
-    }
-    if (h.md && this.mode !== h.md) {
-      this.setMode(h.md);
-      this.modeKnown = true;
-      this.emit('mode', h.md);
-    } else if (!this.modeKnown) this.modeKnown = true;
     // taunts: the newest from an engine holder
     for (const p of [h, g]) {
       if (!p || p.game !== h.game || !p.tn) continue;
@@ -2210,9 +1911,6 @@ export class CoopGame extends Emitter<CoopEvents> {
       verdicts: { ...this.verdicts },
       result: this.result,
       savedAt: Date.now(),
-      mode: this.mode,
-      modeKnown: this.modeKnown,
-      stageAt: this.stageAt,
     };
     all.games = [rec, ...all.games.filter((g) => g.code !== this.code)].slice(0, MAX_SAVED);
     writeJson(this.store, STORE_KEY, all);
@@ -2241,11 +1939,6 @@ export interface CoopLocalState {
   verdicts: Record<number, MoveClass>;
   /** the player who resigned for the team (null = unknown / not a resignation) */
   resignedBy: Seat | null;
-  /** the persona of this game */
-  mode: CoopMode;
-  /** persona stage: 2 from the first team blunder on (irreversible within the game) */
-  stage: 1 | 2;
-  stageAt: number | null;
 }
 export interface CoopLocalEvents {
   change: CoopLocalState;
@@ -2256,15 +1949,10 @@ export interface CoopLocalEvents {
   bothConnected: { game: number; host: string; guest: string; teamColor: Color };
   gameover: OnlineResult;
   newGame: { game: number; teamColor: Color };
-  /** the persona stage changed live (stage 2 from ply `at`) */
-  stage: { stage: 1 | 2; at: number | null; game: number };
 }
 export interface CoopLocalOptions {
   boss: BossPlayer;
   catalogue?: TauntCatalogue;
-  /** the persona (default Fischer); `personas[mode]` configures it */
-  mode?: CoopMode;
-  personas?: Partial<Record<CoopMode, CoopPersonaConfig>>;
   store?: KeyValueStore | null;
   history?: GameHistory | null;
   bossName?: string;
@@ -2285,16 +1973,8 @@ interface LocalSaved {
   reacted: number;
   verdicts: Record<number, MoveClass>;
   saved: boolean;
-  mode?: CoopMode;
-  stageAt?: number | null;
 }
 const LOCAL_KEY = 'coop.local.v1';
-/** The saved one-device game's persona (null = none saved) — for «Продолжить». */
-export function savedLocalMode(store: KeyValueStore): CoopMode | null {
-  const s = readJson<LocalSaved | null>(store, LOCAL_KEY, null);
-  if (!s || !Array.isArray(s.moves)) return null;
-  return COOP_MODES.includes(s.mode as CoopMode) ? (s.mode as CoopMode) : 'fischer';
-}
 
 /**
  * «Вдвоём за одним устройством»: the same rules without a network. Seat 'host' = «Игрок 1», 'guest' = «Игрок 2».
@@ -2302,14 +1982,10 @@ export function savedLocalMode(store: KeyValueStore): CoopMode | null {
  */
 export class CoopLocal extends Emitter<CoopLocalEvents> {
   private boss: BossPlayer;
+  private catalogue: TauntCatalogue | undefined;
   private store: KeyValueStore | null;
   private history: GameHistory | null;
-  private personaBase: { catalogue?: TauntCatalogue; bossName?: string };
-  private personaCfg: Partial<Record<CoopMode, CoopPersonaConfig>>;
-  private mode: CoopMode = 'fischer';
-  private persona: PersonaResolved;
-  private stageAt: number | null = null;
-  private stageSwitchedAt = 0;
+  private bossName: string;
   private slowMs: number;
   private bossRetryMs: number;
   private random: () => number;
@@ -2338,20 +2014,17 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
   constructor(opts: CoopLocalOptions) {
     super();
     this.boss = opts.boss;
+    this.catalogue = opts.catalogue;
     this.store = opts.store ?? null;
     this.history = opts.history ?? null;
-    this.personaBase = { catalogue: opts.catalogue, bossName: opts.bossName };
-    this.personaCfg = opts.personas ?? {};
-    this.persona = resolvePersona(this.personaBase, 'fischer', this.personaCfg.fischer);
-    this.setMode(opts.mode ?? 'fischer');
+    this.bossName = opts.bossName ?? BOSS_NAME;
     this.slowMs = opts.slowMs ?? 30_000;
     this.bossRetryMs = opts.bossRetryMs ?? 3000;
     this.random = opts.random ?? Math.random;
   }
 
   /** A new game (game 0). color 'random' picks one; names default to «Игрок 1» / «Игрок 2». */
-  start(opts: { color?: Color | 'random'; names?: [string, string]; mode?: CoopMode } = {}) {
-    if (opts.mode) this.setMode(opts.mode);
+  start(opts: { color?: Color | 'random'; names?: [string, string] } = {}) {
     this.tc0 = opts.color === 'w' || opts.color === 'b' ? opts.color : secureRandom() < 0.5 ? 'w' : 'b';
     if (opts.names) this.names = [cleanName(opts.names[0]) || LOCAL_NAMES[0], cleanName(opts.names[1]) || LOCAL_NAMES[1]];
     this.begin(0);
@@ -2377,9 +2050,6 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     this.reacted = typeof s.reacted === 'number' ? s.reacted : -1;
     this.verdicts = s.verdicts ?? {};
     this.saved = !!s.saved;
-    this.setMode(COOP_MODES.includes(s.mode as CoopMode) ? (s.mode as CoopMode) : 'fischer');
-    this.stageAt = isInt(s.stageAt, 1, MAX_PLIES) && s.stageAt <= this.moves.length ? s.stageAt : null;
-    this.stageSwitchedAt = 0;
     this.c = replay(this.moves) ?? new Chess();
     this.result = coopResult(this.moves, this.teamColor(), this.resignPly, this.c);
     this.boss.newGame?.();
@@ -2407,13 +2077,6 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
   teamColor(): Color {
     return teamColorOf(this.tc0, this.game);
   }
-  private setMode(m: CoopMode) {
-    this.mode = COOP_MODES.includes(m) ? m : 'fischer';
-    this.persona = resolvePersona(this.personaBase, this.mode, this.personaCfg[this.mode]);
-  }
-  getMode(): CoopMode {
-    return this.mode;
-  }
   private seatName(s: Seat) {
     return s === 'host' ? this.names[0] : this.names[1];
   }
@@ -2428,17 +2091,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     return this.c.fen();
   }
   pgn() {
-    const fischer = this.mode === 'fischer' && !this.personaCfg.fischer;
-    return coopPgn({
-      moves: this.moves,
-      teamColor: this.teamColor(),
-      team: this.names,
-      result: this.result ? publicResult(this.result) : null,
-      game: this.game,
-      event: this.persona.pgnEventLocal,
-      ...(fischer ? {} : { bossName: this.persona.pgnName }),
-      tags: this.stageAt !== null ? { Phase2Ply: String(this.stageAt) } : {},
-    });
+    return coopPgn({ moves: this.moves, teamColor: this.teamColor(), team: this.names, result: this.result ? publicResult(this.result) : null, game: this.game, event: 'Вдвоём против Фишера (одно устройство)' });
   }
 
   getState(): CoopLocalState {
@@ -2454,9 +2107,6 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       bossThinking: !!this.job,
       verdicts: { ...this.verdicts },
       resignedBy: this.result?.reason === 'resign' ? this.resignBy : null,
-      mode: this.mode,
-      stage: this.stageAt !== null ? 2 : 1,
-      stageAt: this.stageAt,
     };
   }
 
@@ -2464,7 +2114,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     if (this.result) return null;
     const n = this.moves.length;
     const tc = this.teamColor();
-    if (isBossPly(n, tc)) return { ply: n, kind: 'boss', seat: null, name: this.persona.bossName, mine: false };
+    if (isBossPly(n, tc)) return { ply: n, kind: 'boss', seat: null, name: this.bossName, mine: false };
     const seat = teamSeat(n, this.game);
     return { ply: n, kind: 'team', seat, name: this.seatName(seat), mine: true };
   }
@@ -2507,8 +2157,6 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     this.verdicts = {};
     this.saved = false;
     this.result = null;
-    this.stageAt = null;
-    this.stageSwitchedAt = 0;
     this.trend = { state: 'even' };
     this.c = new Chess();
     this.boss.newGame?.();
@@ -2540,7 +2188,7 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
         if (this.history && !this.saved && this.moves.length) {
           this.saved = true;
           try {
-            this.history.add({ pgn: this.pgn(), result: r.result, reason: r.reason, playerColor: tc, plies: this.moves.length, mode: this.persona.historyModeLocal });
+            this.history.add({ pgn: this.pgn(), result: r.result, reason: r.reason, playerColor: tc, plies: this.moves.length, mode: 'coop-local' });
           } catch {
             /* ignore */
           }
@@ -2586,37 +2234,18 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
         this.reacted = n;
         const seat = teamSeat(n - 1, this.game);
         if (verdict) this.verdicts[n] = verdict.cls;
-        const stage: 1 | 2 = this.stageAt !== null ? 2 : 1;
-        if (verdict && this.persona.escalateOn && verdict.cls === this.persona.escalateOn && this.stageAt === null) {
-          this.stageAt = n;
-          this.stageSwitchedAt = Date.now();
-          this.persist();
-          this.emit('stage', { stage: 2, at: n, game: this.game });
-        }
-        const ev = teamMoveEvent(mv, verdict, this.trend, { ply: n, lastSwing: lastSwingPly(this.said) });
-        const extra = this.persona.bossReactions || this.persona.escalateOn ? { stage, ...teamMoveCandidates(fenBefore, uci, ev), by: 'team' as const } : { stage };
-        this.say(ev, verdict?.cls ?? null, this.seatName(seat), extra);
+        this.say(teamMoveEvent(mv, verdict, this.trend, { ply: n, lastSwing: lastSwingPly(this.said) }), verdict?.cls ?? null, this.seatName(seat));
         this.emitChange();
       }
-      const switching = this.stageAt !== null && this.stageAt === n && this.persona.stageHoldMs > 0 && this.stageSwitchedAt > 0;
-      const fen = this.c.fen();
-      const uci = await this.boss.move(fen, {
-        signal: job.ac.signal,
-        startedAt: switching ? this.stageSwitchedAt : startedAt,
-        // only staged personas pick a stage strength (Fischer: the boss's own full strength)
-        ...(this.persona.escalateOn ? { stage: this.stageAt !== null ? 2 : 1 } : {}),
-        ...(switching ? { minDelayMs: this.persona.stageHoldMs } : {}),
-      });
+      const uci = await this.boss.move(this.c.fen(), { signal: job.ac.signal, startedAt });
       if (stale()) return;
       if (!uci) throw new Error('no boss move');
       const mv = this.c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
       this.job = null;
-      const real = mv.from + mv.to + (mv.promotion ?? '');
-      this.moves.push(real);
+      this.moves.push(mv.from + mv.to + (mv.promotion ?? ''));
       this.emit('bossThinking', false);
-      this.emit('move', { uci: real, san: mv.san, ply: this.moves.length, color: mv.color, by: 'boss', name: this.persona.bossName, mine: false });
+      this.emit('move', { uci: this.moves[this.moves.length - 1], san: mv.san, ply: this.moves.length, color: mv.color, by: 'boss', name: this.bossName, mine: false });
       this.step();
-      if (this.persona.bossReactions && !this.result) void this.bossReact(fen, real, this.moves.length, this.game);
     } catch (e) {
       if (this.job !== job) return;
       this.job = null;
@@ -2626,33 +2255,8 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
     }
   }
 
-  /** After the boss's own move (personas with bossReactions): rook / sacrifice / capture lines. */
-  private async bossReact(fenBefore: string, uci: string, n: number, game: number) {
-    const f = bossMoveFacts(fenBefore, uci);
-    const bossColor: Color = this.teamColor() === 'w' ? 'b' : 'w';
-    let sacrifice = false;
-    if (f.hangs >= 2 && this.boss.classify) {
-      const v = await this.boss.classify(fenBefore, uci);
-      if (v) sacrifice = isSoundSacrifice(f.hangs, v.evalBefore, v.evalAfter, bossColor);
-    }
-    if (this.disposed || this.game !== game || this.moves.length !== n || this.result) return;
-    const candidates: TauntEvent[] = [];
-    if (sacrifice) candidates.push('sacrifice');
-    if (f.rook) candidates.push('rook');
-    if (f.capture) candidates.push('capture');
-    if (!candidates.length) return;
-    this.say(candidates[0], null, null, { candidates, rook: f.rook, by: 'boss' });
-    this.persist();
-    this.emitChange();
-  }
-
-  private say(event: TauntEvent, moveClass: MoveClass | null, mover: string | null, extra: Partial<TauntContext> = {}) {
+  private say(event: TauntEvent, moveClass: MoveClass | null, mover: string | null) {
     const ctx: TauntContext = {
-      stage: this.stageAt !== null ? 2 : 1,
-      candidates: [event],
-      rook: null,
-      by: null,
-      ...extra,
       event,
       moveClass,
       phase: phaseOf(this.c),
@@ -2664,12 +2268,11 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       recentIds: [...this.recent],
       said: [...this.said],
     };
-    const pick = pickTauntEx(this.persona.catalogue, ctx, this.random);
-    if (!pick) return;
-    const id = pick.id;
+    const id = pickTaunt(this.catalogue, ctx, this.random);
+    if (!id) return;
     this.recent = [...this.recent, id].slice(-5);
-    this.said = addSaid(this.said, { id, ply: this.moves.length, event: pick.event });
-    this.taunt = { q: (this.taunt?.q ?? 0) + 1, ply: this.moves.length, id, event: pick.event, moveClass };
+    this.said = addSaid(this.said, { id, ply: this.moves.length, event });
+    this.taunt = { q: (this.taunt?.q ?? 0) + 1, ply: this.moves.length, id, event, moveClass };
     this.emit('taunt', { ...this.taunt });
   }
 
@@ -2688,8 +2291,6 @@ export class CoopLocal extends Emitter<CoopLocalEvents> {
       reacted: this.reacted,
       verdicts: this.verdicts,
       saved: this.saved,
-      mode: this.mode,
-      stageAt: this.stageAt,
     };
     writeJson(this.store, LOCAL_KEY, s);
   }

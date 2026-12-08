@@ -272,8 +272,6 @@ export interface EndCardOpts {
   onReview: () => void;
   onMenu: () => void;
   onLook: () => void;
-  /** the first build of this game's card (not a rebuild): entry effects may play */
-  fresh?: boolean;
 }
 
 export function endOverlay(o: EndCardOpts): HTMLElement {
