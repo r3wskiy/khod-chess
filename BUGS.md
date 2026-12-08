@@ -678,7 +678,7 @@ Builds under test: `npm run build` → `dist/` (artifact, `#dev-online` «две
 instrumented (`__khodSound`, audio source start/stop), UCI commands captured at the worker; real Stockfish 18 lite in
 Node for the classification. Core over `FakeRoomHub` (vitest, fake timers). Screenshots → `screenshots/tester-round6/`.
 
-Summary round 6: **0 critical, 1 major, 3 minor, 2 trivial** (BUG-042…BUG-047, 6 bugs).
+Summary round 6: **0 critical, 1 major, 3 minor, 2 trivial** (BUG-042…BUG-047, 6 bugs) — all 6 fixed (programmer, v1.3.0).
 
 ### How to run (round 6)
 
@@ -707,6 +707,7 @@ node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,
 - **Test:** `tests/stream-tester.test.ts` «rematch after phase 2: both back to phase 1 — no stale phase / verdict…
   (BUG-042)», «BUG-042: a takeover epoch of game 0 does not leak into game 1»; `tests/e2e/tester-r6-stream.mjs` (tabs)
   «rematch after phase 2: both stay in phase 1, no new transition»
+- **Status: Fixed** — `wireCoopPresence` always sends the game-scoped keys, explicitly cleared: `ph: null`, `vd: null`, `ep: []`, `tn: null` (every transport merges patches, so an omitted key used to keep its game-0 value). The values travel in the same presence object as `game`, and every reader already checks `p.game === this.game`, so they are effectively game-scoped; the takeover epochs of game 0 no longer leak into game 1 (Fischer rooms too). Both BUG-042 vitest tests and the e2e (tabs) rematch check pass.
 
 ### BUG-043 · minor · «Без мерцания» without OS reduced motion: the phase-2 win still plays the bright CRT collapse
 - **Steps:** desktop, OS reduced motion off; warning → «Без мерцания» on; reach phase 2 and win (mate).
@@ -715,6 +716,7 @@ node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,
   opacity .9 while collapsing to a line (`@keyframes st-crt`) — the only light flash left in calm mode. Under OS reduced
   motion it is correctly `st-crt-calm`.
 - **Test:** `tests/e2e/tester-r6-stream.mjs` (calm) «toggle: phase-2 win CRT is the calm fade, not the bright collapse»
+- **Status: Fixed** — `crtOff(host, calm)`: the calm fade (`.st-crt.calm`) when `horrorCalm()` («Без мерцания») or reduced motion; `StreamPersona` passes `horrorCalm()`.
 
 ### BUG-044 · minor · Phase 2: black pieces have no light halo — hard to read on the dark squares
 - **Steps:** reach phase 2 (any board theme), look at black pieces on dark squares (#5a544b).
@@ -724,6 +726,7 @@ node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,
   `img.piece` in `.pieces`, with `data-code="b…"`); black pieces are ~2.8:1 against the dark squares, under the vignette
   less. Screenshot `tester-round6/real-p2-board-desktop-dark.png`.
 - **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 black pieces have the light halo from DESIGN»
+- **Status: Fixed** — `stream.css`: `html.hz .sq img.pb, html.hz .board img.piece[data-code^='b'] { filter: saturate(0) drop-shadow(0 0 1.4px rgba(214,204,188,.45)) }` (DESIGN's rule, matched to the real piece markup).
 
 ### BUG-045 · minor · Phase 2: the disclaimer (and move numbers) at 2.9:1 — the mandatory disclaimer is barely visible
 - **Steps:** phase 2, desktop: the side column's «Вымышленный персонаж. Совпадения с реальными стримерами случайны.»
@@ -732,11 +735,13 @@ node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,
   by the vignette (phase 1 dark: #6c7479 on #141617 ≈ 3.6:1). Same token for the move numbers. Suggest `--text-2`
   (#8b8479, 5.4:1) for the disclaimer in `html.hz`.
 - **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 disclaimer readable ≥ 3:1»
+- **Status: Fixed** — Phase-2 tokens `--text-2: #9a9387` (6.6:1), `--text-3: #8a8378` (5.3:1 — move numbers ≥ 4.5:1); the disclaimer uses `--text-2` and sits above the vignette / scanlines (`position: relative; z-index: 61` > `.hz-fx` 60), so it keeps 6.6:1 at the column's outer edge (the vignette would dim it to ≈ 3.4:1). DESIGN.md updated.
 
 ### BUG-046 · trivial · Phase 2: board coordinates on light squares 2.6:1 (design tokens)
 - `--sq-coord-on-light: #4b463f` on `--sq-light: #8c867b` = 2.59:1 for 11 px text (dark squares 3.56:1); the normal
   theme is ≈ 4:1. Implemented exactly as DESIGN specifies — a design-token change (e.g. #36322d → 3.3:1) is needed.
 - **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 board coordinates ≥ 3:1»
+- **Status: Fixed** — `--sq-coord-on-light: #2e2a26` in `html.hz` (3.9:1 on #8c867b; dark squares unchanged 3.6:1); DESIGN.md and the round-6 preview updated.
 
 ### BUG-047 · trivial · App theme forced to «Светлая»: phase 2 keeps `color-scheme: light`
 - **Steps:** settings / header toggle → light theme (`html[data-theme=light]`); reach phase 2.
@@ -746,6 +751,7 @@ node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,
   `--online`, `--eval-*`, `--graph-*`, `--gold-*`, native scrollbars / controls). Screenshot
   `tester-round6/theme-forced-light-p2.png`. Fix: `html.hz, :root.hz[data-theme] { color-scheme: dark }`.
 - **Test:** `tests/e2e/tester-r6-stream.mjs` (theme) «settings theme «light» + phase 2: color-scheme is dark»
+- **Status: Fixed** — the phase-2 token block is `html.hz, :root.hz[data-theme] { color-scheme: dark; … }` — (0,3,0) beats `:root[data-theme='light']` (0,2,0), so `--focus`, `--online`, `--eval-*` and native controls follow the dark scheme in phase 2 even with the app theme forced to light.
 
 ## Round 6 — checked and passing
 

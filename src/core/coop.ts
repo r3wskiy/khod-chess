@@ -528,10 +528,13 @@ export function wireCoopPresence(p: CoopPresence): Record<string, unknown> {
   const { moves, ep, tn, md, ph, vd, ...rest } = p;
   const out: Record<string, unknown> = { ...rest, mv: encodeMoves(moves) };
   if (md && MODE_WIRE[md]) out.md = MODE_WIRE[md];
-  if (ph) out.ph = ph;
-  if (vd) out.vd = vd;
-  if (ep.length) out.ep = ep.map((e) => [e.at, SEATS.indexOf(e.eng), e.solo ? SEATS.indexOf(e.solo) + 1 : 0]);
-  if (tn) out.tn = { q: tn.q, p: tn.ply, id: tn.id, e: tn.event, ...(tn.moveClass ? { c: tn.moveClass } : {}) };
+  // Every transport MERGES presence patches ({...own, ...patch}), so a game-scoped key that is cleared must be sent
+  // as an explicit null / [] — an omitted key would keep its value from the previous game (BUG-042: a stale phase,
+  // verdict, takeover epoch or taunt leaking into a rematch).
+  out.ph = ph || null;
+  out.vd = vd || null;
+  out.ep = ep.map((e) => [e.at, SEATS.indexOf(e.eng), e.solo ? SEATS.indexOf(e.solo) + 1 : 0]);
+  out.tn = tn ? { q: tn.q, p: tn.ply, id: tn.id, e: tn.event, ...(tn.moveClass ? { c: tn.moveClass } : {}) } : null;
   return out;
 }
 

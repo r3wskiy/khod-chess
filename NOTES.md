@@ -928,3 +928,12 @@ Fischer mode generalised into **persona-driven** code; the streamer is a second 
   phase-1 win / loss cards, review, progress), calm phone, `#dev-online` two tabs (code carries the mode, per-player
   calm, simultaneous transition, identical bubbles, guest reload in phase 2), web relay build. Screenshots →
   `/mnt/project-files/chess/screenshots/round6-ui/`.
+
+### Round 6 fixes (BUG-042…047, v1.3.0)
+- Presence: transports merge patches, so `wireCoopPresence` always sends the game-scoped keys (`ph`, `vd`, `ep`, `tn`)
+  — cleared ones as explicit `null` / `[]`. Readers compare `p.game` with the current game, so no value of an earlier
+  game (phase, verdict, takeover epochs, taunt) survives into a rematch (stream and Fischer rooms).
+- `crtOff(host, calm)`: calm fade under «Без мерцания» as well as reduced motion.
+- Phase-2 look: black-piece halo (`img.piece[data-code^='b']`), `--text-2 #9a9387` / `--text-3 #8a8378`, disclaimer on
+  `--text-2` above the `.hz-fx` overlay (z 61), `--sq-coord-on-light #2e2a26`; token block selector
+  `html.hz, :root.hz[data-theme]` so a forced light app theme cannot keep `color-scheme: light` in phase 2.

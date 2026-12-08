@@ -967,11 +967,12 @@ export function streamEndOverlay(o: StreamEndOpts): HTMLElement {
   return over;
 }
 
-/** Phase-2 win: the CRT switch-off (450 ms: collapse to a line, then a dot) before the card; reduced motion — fade. */
-export function crtOff(host: HTMLElement): Promise<void> {
+/** Phase-2 win: the CRT switch-off (450 ms: collapse to a line, then a dot) before the card; «Без мерцания» (`calm`)
+ * or reduced motion — the calm fade. */
+export function crtOff(host: HTMLElement, calm = false): Promise<void> {
   return new Promise((resolve) => {
     const el = h('div.st-crt', { 'aria-hidden': 'true' }, h('i'));
-    if (reducedMotion()) el.classList.add('calm');
+    if (calm || reducedMotion()) el.classList.add('calm');
     host.append(el);
     window.setTimeout(() => {
       el.remove();

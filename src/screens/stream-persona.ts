@@ -189,7 +189,7 @@ export class StreamPersona implements PersonaUI {
       // the CRT switch-off before the card
       const card = over.querySelector<HTMLElement>('.fi-end-card');
       if (card) card.style.visibility = 'hidden';
-      void crtOff(over).then(() => card && (card.style.visibility = ''));
+      void crtOff(over, horrorCalm()).then(() => card && (card.style.visibility = ''));
     }
     return over;
   }

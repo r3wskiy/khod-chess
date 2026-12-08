@@ -395,16 +395,17 @@
 
 ## Фаза 2 — вид (класс `html.hz`, + `.calm` при «Без мерцания»)
 ```css
-html.hz { color-scheme: dark;
+html.hz, :root.hz[data-theme] { color-scheme: dark;   /* (0,3,0) — сильнее :root[data-theme='light'] (BUG-047) */
   --bg:#090808; --surface:#100f0f; --surface-2:#181616; --line:#272323;
-  --text:#c2bbb0; --text-2:#8b8479; --text-3:#5f5951;
+  --text:#c2bbb0; --text-2:#9a9387; --text-3:#8a8378;  /* было #8b8479 / #5f5951 (2.9:1): номера ходов 5.3:1 (BUG-045) */
   --accent:#7f8b7b; --accent-ink:#0b0b0b; --accent-soft:#1a1d19; --danger:#a0554f;
   --sq-light:#8c867b; --sq-dark:#5a544b; --sq-last:rgba(122,30,38,.5);
-  --sq-coord-on-light:#4b463f; --sq-coord-on-dark:#b9b2a6;
+  --sq-coord-on-light:#2e2a26; --sq-coord-on-dark:#b9b2a6;  /* было #4b463f (2.6:1) → 3.9:1 на #8c867b (BUG-046) */
   --st-tint:var(--hz-red); --st-tint-ink:#a2525a; --st-tint-soft:#1d1213; --st-live:#3b1418; }
 html.hz .sq img    { filter: saturate(0) contrast(1.04); }
-html.hz .sq img.pb { filter: saturate(0) drop-shadow(0 0 1.4px rgba(214,204,188,.45)); }  /* чёрные фигуры читаются на тёмных полях */
+html.hz .sq img.pb { filter: saturate(0) drop-shadow(0 0 1.4px rgba(214,204,188,.45)); }  /* чёрные фигуры читаются на тёмных полях */  /* в коде: .board img.piece[data-code^='b'] */
 html.hz .av        { filter: saturate(.15) brightness(.85); }
+html.hz .st-side-disc { color:var(--text-2); position:relative; z-index:61; }  /* дисклеймер 6.6:1 и над виньеткой (BUG-045) */
 /* оверлей поверх приложения: position:fixed; inset:0; pointer-events:none; z-index ниже диалогов */
 .hz-vig   { background: radial-gradient(ellipse 78% 72% at 50% 46%, transparent 42%, rgba(0,0,0,.5) 74%, rgba(0,0,0,.86) 100%);
             animation: hz-breathe 7s ease-in-out infinite; }            /* 50% { opacity:.8 } */

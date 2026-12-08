@@ -110,18 +110,25 @@ dialog.st-warn .st-lead { font-size: 17px; font-weight: 600; color: var(--text);
 .st-wacts { display: flex; gap: 8px; justify-content: flex-end; }
 
 /* ---------------------------------------------------------------- phase 2: html.hz (+ .calm) */
-html.hz { color-scheme: dark;
+/* `:root.hz[data-theme]` (0,3,0) beats `:root[data-theme='light']` (0,2,0) — a forced light app theme must not keep
+   `color-scheme: light` (and every light-dark() token it drives) in phase 2 (BUG-047). */
+html.hz, :root.hz[data-theme] { color-scheme: dark;
   --bg: #090808; --surface: #100f0f; --surface-2: #181616; --line: #272323;
-  --text: #c2bbb0; --text-2: #8b8479; --text-3: #5f5951;
+  --text: #c2bbb0; --text-2: #9a9387; --text-3: #8a8378;
   --accent: #7f8b7b; --accent-ink: #0b0b0b; --accent-soft: #1a1d19; --danger: #a0554f;
   --sq-light: #8c867b; --sq-dark: #5a544b; --sq-last: rgba(122, 30, 38, .5);
-  --sq-coord-on-light: #4b463f; --sq-coord-on-dark: #b9b2a6;
+  --sq-coord-on-light: #2e2a26; --sq-coord-on-dark: #b9b2a6;
   --st-tint: var(--hz-red); --st-tint-ink: #a2525a; --st-tint-soft: #1d1213; --st-live: #3b1418;
 }
 html.hz body { background: var(--bg); color: var(--text); transition: background-color 350ms linear, color 350ms linear; }
 html.hz-out body { transition: background-color 600ms linear, color 600ms linear; }
 html.hz .topbar, html.hz header.top, html.hz .app-top { background: #0b0a0a; border-color: #1c1919; }
 html.hz .sq img, html.hz .board img { filter: saturate(0) contrast(1.04); }
+/* black pieces read on the dark squares (DESIGN «Фаза 2 — вид»; pieces are img.piece[data-code^=b]) */
+html.hz .sq img.pb, html.hz .board img.piece[data-code^='b'] { filter: saturate(0) drop-shadow(0 0 1.4px rgba(214, 204, 188, .45)); }
+/* the mandatory disclaimer stays readable: lighter token, and above the vignette / scanlines (.hz-fx, z 60) which
+   would dim it to ~3.4:1 at the column's outer edge (BUG-045) */
+html.hz .st-side-disc { color: var(--text-2); position: relative; z-index: 61; }
 html.hz .av { filter: saturate(.15) brightness(.85); }
 html.hz .st-prof { border-color: #2a2424; background: #0c0b0b; min-height: 122px; }
 html.hz .st-pwrap { width: 96px; height: 96px; }
