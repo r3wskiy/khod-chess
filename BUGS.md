@@ -670,3 +670,118 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   suites pass (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied, tester-r2-*,
   visual, p2p-online, relay-online, tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron under
   `xvfb-run`, fischer-ui). tester-r3-p2p g6 failed once while vitest ran in parallel and passed on a re-run (load).
+
+## Round 6 — «Вдвоём против стримера» (horror stream mode) (chess-tester)
+
+Builds under test: `npm run build` → `dist/` (artifact, `#dev-online` «две вкладки»), `npm run build:e2e` →
+`dist-web-relay/` (local MQTT brokers); Chromium 1243 at 1400×900 and 390×844, light + dark, reduced motion, sound
+instrumented (`__khodSound`, audio source start/stop), UCI commands captured at the worker; real Stockfish 18 lite in
+Node for the classification. Core over `FakeRoomHub` (vitest, fake timers). Screenshots → `screenshots/tester-round6/`.
+
+Summary round 6: **0 critical, 1 major, 3 minor, 2 trivial** (BUG-042…BUG-047, 6 bugs).
+
+### How to run (round 6)
+
+```
+npx vitest run tests/stream-tester.test.ts          # phase logic + content audit (2 BUG-042 tests fail until fixed)
+node tests/stream-tester.node.mjs                   # real engine: blunder classification accuracy, boss blunder, UCI
+npm run build && npm run build:e2e
+node tests/e2e/tester-r6-stream.mjs                 # UI (ONLY=real,mute,reload,calm,theme,phone,tabs,relay)
+```
+
+### BUG-042 · major · Online rematch after phase 2: the guest replays «Сигнал потерян» and stays dark (stale presence keys)
+- **Steps:** online (`#dev-online` or relay), a team «Зевок» → phase 2 on both; finish the game (e.g. resign);
+  «Реванш» → «Принять реванш»; the boss makes its first move of game 1.
+- **Expected:** game 1 starts in phase 1 on both screens (DESIGN: «необратимо до конца партии»; a rematch is a new game).
+- **Actual:** the guest plays the 2.5 s transition again at ply 1 and stays in phase 2 (dark theme, corrupt portrait,
+  «Сила: максимальная», «зритель_1» chat) while the host is in phase 1 — the screens disagree for the whole game. The
+  guest also gets a stale «??» verdict for ply 1 (the boss's move) and counts it as a team blunder.
+  Root cause: every transport **merges** presence patches (`{...own, ...patch}` — FakeRoom, BroadcastChannel, P2P,
+  relay, multi) and `wireCoopPresence` **omits** `ph` / `vd` / `ep` / `tn` / `md` when null/empty, so a value from game 0
+  can never be cleared: the host keeps publishing `ph: 1` (and `vd: [1,'blunder']`) in game 1, and `mergeStage` accepts
+  it once game 1 has ≥ 1 ply. The same leak carries a takeover **epoch** of game 0 into game 1 (also in Fischer rooms):
+  the host adopts the guest's old `ep`, and host and guest then disagree about who made which move of game 1.
+  Fix: send explicit `null` / `[]` for cleared keys (e.g. `ph: null`, `vd: null`, `ep: []`, `tn: null`), or scope them
+  to the game (`[game, value]`) and ignore other games' values.
+  Screenshots `tester-round6/tabs-rematch-host.png` (phase 1) vs `tabs-rematch-guest.png` (phase 2 + a phase-1 line).
+- **Test:** `tests/stream-tester.test.ts` «rematch after phase 2: both back to phase 1 — no stale phase / verdict…
+  (BUG-042)», «BUG-042: a takeover epoch of game 0 does not leak into game 1»; `tests/e2e/tester-r6-stream.mjs` (tabs)
+  «rematch after phase 2: both stay in phase 1, no new transition»
+
+### BUG-043 · minor · «Без мерцания» without OS reduced motion: the phase-2 win still plays the bright CRT collapse
+- **Steps:** desktop, OS reduced motion off; warning → «Без мерцания» on; reach phase 2 and win (mate).
+- **Expected:** «Без вспышек, дрожания и помех» — the calm fade, as under `prefers-reduced-motion` (`.st-crt.calm`).
+- **Actual:** `crtOff()` checks only `reducedMotion()`, not `horrorCalm()`: the full-screen #e6e1d7 layer goes to
+  opacity .9 while collapsing to a line (`@keyframes st-crt`) — the only light flash left in calm mode. Under OS reduced
+  motion it is correctly `st-crt-calm`.
+- **Test:** `tests/e2e/tester-r6-stream.mjs` (calm) «toggle: phase-2 win CRT is the calm fade, not the bright collapse»
+
+### BUG-044 · minor · Phase 2: black pieces have no light halo — hard to read on the dark squares
+- **Steps:** reach phase 2 (any board theme), look at black pieces on dark squares (#5a544b).
+- **Expected:** DESIGN «Фаза 2 — вид»: `html.hz .sq img.pb { filter: saturate(0) drop-shadow(0 0 1.4px rgba(214,204,188,.45)); }
+  /* чёрные фигуры читаются на тёмных полях */`.
+- **Actual:** only `html.hz .sq img, html.hz .board img { filter: saturate(0) contrast(1.04) }` exists (pieces are
+  `img.piece` in `.pieces`, with `data-code="b…"`); black pieces are ~2.8:1 against the dark squares, under the vignette
+  less. Screenshot `tester-round6/real-p2-board-desktop-dark.png`.
+- **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 black pieces have the light halo from DESIGN»
+
+### BUG-045 · minor · Phase 2: the disclaimer (and move numbers) at 2.9:1 — the mandatory disclaimer is barely visible
+- **Steps:** phase 2, desktop: the side column's «Вымышленный персонаж. Совпадения с реальными стримерами случайны.»
+- **Expected:** the disclaimer stays readable in both phases (ROUND6 ethics: the disclaimer must be visible).
+- **Actual:** `.st-side-disc` uses `--text-3`, which phase 2 sets to #5f5951 on #090808 = 2.89:1 (12 px), further dimmed
+  by the vignette (phase 1 dark: #6c7479 on #141617 ≈ 3.6:1). Same token for the move numbers. Suggest `--text-2`
+  (#8b8479, 5.4:1) for the disclaimer in `html.hz`.
+- **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 disclaimer readable ≥ 3:1»
+
+### BUG-046 · trivial · Phase 2: board coordinates on light squares 2.6:1 (design tokens)
+- `--sq-coord-on-light: #4b463f` on `--sq-light: #8c867b` = 2.59:1 for 11 px text (dark squares 3.56:1); the normal
+  theme is ≈ 4:1. Implemented exactly as DESIGN specifies — a design-token change (e.g. #36322d → 3.3:1) is needed.
+- **Test:** `tests/e2e/tester-r6-stream.mjs` (real) «phase 2 board coordinates ≥ 3:1»
+
+### BUG-047 · trivial · App theme forced to «Светлая»: phase 2 keeps `color-scheme: light`
+- **Steps:** settings / header toggle → light theme (`html[data-theme=light]`); reach phase 2.
+- **Expected:** `html.hz { color-scheme: dark }` — the whole screen is the dark scheme.
+- **Actual:** `:root[data-theme='light'] { color-scheme: light }` (0,2,0) beats `html.hz` (0,1,1): every `light-dark()`
+  token that phase 2 does not override stays light (`--focus` #1b6fd6 — the bright blue ring around the turn pill,
+  `--online`, `--eval-*`, `--graph-*`, `--gold-*`, native scrollbars / controls). Screenshot
+  `tester-round6/theme-forced-light-p2.png`. Fix: `html.hz, :root.hz[data-theme] { color-scheme: dark }`.
+- **Test:** `tests/e2e/tester-r6-stream.mjs` (theme) «settings theme «light» + phase 2: color-scheme is dark»
+
+## Round 6 — checked and passing
+
+- **Phase logic** (`tests/stream-tester.test.ts`, 13 tests, 2 are BUG-042): both players blunder in a row → one switch
+  at the first blunder (local and online, one `stage` event per screen, the second blunder does not re-hold the boss);
+  the boss's own move «classified» as a blunder never escalates (local and online); a team move that ends the game
+  (Sam Loyd's stalemate from +20) never starts phase 2 after the result, one gameover; a blunder into mate-in-1 still
+  holds the boss 2.5 s, then the mate — phase-2 loss; takeover in phase 1 → the guest (engine holder) classifies its own
+  blunder → stage 2 with the 2.5 s hold, the returning host adopts it (`[Phase2Ply]`, stage-2 engine); local rematch after
+  phase 2 → stage 1, stage-1 options without hold.
+- **Real engine** (`tests/stream-tester.node.mjs`, 11 checks): «Зевок» for 3.Qxe5+??, 2…Qg5??, 2.g4?? (mate in 1);
+  NOT for Philidor's queen sacrifice Qg8+!! (best), an exchange sac when totally winning (good), 1.e4, a gambit pawn
+  (mistake), a non-mating queen move in K+Q vs K (excellent); the classification right after a UCI_Elo 2000 boss move
+  runs with `UCI_LimitStrength false`; a CoopLocal game where the boss hangs a knight (…Ng4??) stays in phase 1.
+- **Content / ethics:** no real streamer names, brands or catchphrases (Gotham/Levy/Rozman/Hikaru/…/«ladies and
+  gentlemen», YouTube/Twitch, Mandela) in any line, chat message, nick or screen text; «THE ROOOOOK!» only with U+00A0;
+  no gore / violence / hate vocabulary (the only hits are «больно смотреть» chat slang and the warning's «Крови и
+  жестокости нет»); every line ≤ 90 chars with 12-character names, chat ≤ 40, ids unique; disclaimer present on the
+  side column (desktop and phone), intro static card and end cards.
+- **UI** (`tests/e2e/tester-r6-stream.mjs`, 82 OK + 6 bug checks): REAL engine and classification in the browser: phase 1
+  UCI `UCI_LimitStrength true` + `UCI_Elo 2000` + `go movetime 1500`, a real hanging bishop (2.Ba6) starts the transition,
+  phase 2 `UCI_LimitStrength false` + `Skill Level 20` + `go movetime 2500`, no stage-1 search after the switch;
+  flash audit from CDP screencast luminance: transition ≤ 0.5 flash/s (WCAG pairs ≥ 0.1), 12 s of phase 2 (dip / grain
+  / band) 0 flashes; calm transitions 0.5/s; eyes follow the last move; profile above the board at 1400×900 and
+  390×844 (light + dark, phase 1 and 2); the board moves 24 px on the switch (the designed 122 px profile; under the
+  black / eyes layer) — phone 12 px; phone ticker overlaps neither board nor profile, eye strip in the bar, phase-2
+  bubbles never clipped; sounds: `signalLost`, `drone`, `move2/capture2`, the drone stops on leaving the screen and on
+  the end card (`end2`); muted: no sound and no drone at all, unmute / mute in phase 2 starts / stops the drone; reload
+  in the middle of the transition → phase 2 at once, no second transition / intro / warning, the boss moves (stage 2);
+  leaving to the menu in the middle of it → normal theme, no drone, back → phase 2; «Без мерцания» and reduced motion:
+  no 80 ms hint frame, no flicker / shake / glitch animation running (only the thinking ring, bubble pop-in, chat
+  slide), the portrait never reseeded; after a phase-2 loss every other screen (menu, review, training, progress,
+  lobby) has exactly the pre-mode theme (light and dark); online `#dev-online`: host reload during the transition →
+  one transition on the guest, stage-2 boss; relay: intro once and the hint frame once on each, switch Δ 54 ms, one
+  transition each, the game in the history once on each.
+- **Regression:** `npx vitest run` 411 pass + the 2 BUG-042 tests failing; `npx tsc --noEmit` clean; `npm run
+  test:stream`, `npm run test:boss` pass; all e2e suites pass (game-end-history, hint-count, play-flows, races,
+  review-train, round2-ui, storage-denied, tester-r2-*, visual, p2p-online, relay-online, tester-r3-p2p, tester-r3-web,
+  fischer-ui, tester-r5-fischer, stream-ui 92/92, electron-smoke and tester-r3-electron under `xvfb-run`).
