@@ -17,8 +17,9 @@
  *   remove: latest per pair), `e` = events (presence pings, invitations, answers), never retained.
  *   The pair tag is a hash of both fingerprints: an observer cannot tell who writes to whom.
  * Envelope (mailbox): ECIES — an ephemeral ECDH key + the recipient's ECDH key → HKDF → AES-256-GCM, AAD = topic.
- * Inside: the sender's public keys and a body signed with its ECDSA key over `khod-friends/1|<topic>|<body>`
- * (the signature binds the recipient's topic, so a message cannot be moved to someone else's mailbox).
+ * Inside: the sender's public keys and a body signed with its ECDSA key over `khod-friends/2|<topic>|<ECDH key>|<body>`
+ * (the signature binds the recipient's topic, so a message cannot be moved to someone else's mailbox, and the
+ * sender's ECDH key, so nobody can re-wrap a request with their own key — BUG-049).
  */
 import { FRIEND_CODE_ALPHABET, formatFriendCode, friendCodeFromFingerprint, parseFriendCode } from '../../design/social.ts';
 import { fingerprint, PEER_RE } from './room-p2p.ts';
@@ -39,7 +40,7 @@ export function b64url(bytes: Uint8Array): string {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-export function unb64url(s: string): Uint8Array | null {
+export function unb64url(s: string): Uint8Array<ArrayBuffer> | null {
   if (typeof s !== 'string' || !/^[A-Za-z0-9_-]*$/.test(s)) return null;
   try {
     const t = s.replace(/-/g, '+').replace(/_/g, '/');
@@ -214,7 +215,12 @@ export interface Opened {
 /** raw payloads bigger than this are dropped unread */
 export const MAX_FRIEND_PAYLOAD = 6000;
 const TOKEN = /^[A-Za-z0-9_-]{16,200}$/;
-const sigData = (topic: string, b: string) => `khod-friends/1|${topic}|${b}`;
+/**
+ * Signed data: the topic, the sender's ECDH key and the body. The ECDH key must be inside the signature (BUG-049):
+ * the code inbox key is known to anyone with the code, so an unsigned `d` could be swapped by a third person and
+ * everything sealed for «the friend» would be readable by her.
+ */
+const sigData = (topic: string, d: string, b: string) => `khod-friends/2|${topic}|${d}|${b}`;
 
 async function aesSeal(key: CryptoKey, topic: string, plain: string): Promise<Uint8Array> {
   const iv = new Uint8Array(12);
@@ -235,7 +241,7 @@ async function aesOpen(key: CryptoKey, topic: string, raw: Uint8Array): Promise<
 }
 async function inner(me: FriendIdentity, topic: string, body: Record<string, unknown>): Promise<string> {
   const b = JSON.stringify(body);
-  return JSON.stringify({ s: me.pub, d: me.dh, b, g: await me.sign(sigData(topic, b)) });
+  return JSON.stringify({ s: me.pub, d: me.dh, b, g: await me.sign(sigData(topic, me.dh, b)) });
 }
 /** parse + verify the signed inner part */
 async function openInner(topic: string, text: string | null): Promise<Opened | null> {
@@ -256,7 +262,7 @@ async function openInner(topic: string, text: string | null): Promise<Opened | n
     return null;
   }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
-  if (!(await verifySig(s, g, sigData(topic, b)))) return null;
+  if (!(await verifySig(s, g, sigData(topic, d, b)))) return null;
   const fp = fingerprint(s);
   if (!PEER_RE.test(fp)) return null;
   return { pub: s, dh: d, fp, body: body as Record<string, unknown> };

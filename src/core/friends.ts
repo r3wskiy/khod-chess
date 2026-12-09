@@ -151,6 +151,10 @@ function randomId(bytes = 12) {
   for (const x of a) s += String.fromCharCode(x);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
+/** tab id from a message: a short token, '' for none */
+function tabOf(x: unknown): string {
+  return typeof x === 'string' && /^[A-Za-z0-9_-]{1,16}$/.test(x) ? x : '';
+}
 function safe(fn: () => unknown) {
   try {
     fn();
@@ -175,15 +179,23 @@ export class FriendsService {
   private inbox: { prefix: string; key: CryptoKey } | null = null;
   private brokers: Broker[];
   private fns = new Set<(e: FriendsEvent) => void>();
-  /** fp → { presence state, moves, last ping time } */
-  private pres = new Map<string, { st: PresenceState; mv?: number; at: number }>();
+  /**
+   * fp → tab id → { presence state, moves, last ping time }. One profile may be open in several tabs / windows
+   * (BUG-054): the friend is offline only when no tab of theirs is alive.
+   */
+  private pres = new Map<string, Map<string, { st: PresenceState; mv?: number; at: number }>>();
+  /** incoming invitation id → the sender's tab (the tab that hosts the room; BUG-052) */
+  private inviteTab = new Map<string, string>();
+  /** this page / window: random per service instance */
+  readonly tab = randomId(6);
   private lastReply = new Map<string, number>();
   private rate = new Map<string, { at: number; n: number; inv: number }>();
   /** topic → payload re-published on every (re)connect */
   private retainedOut = new Map<string, string>();
   /** fps whose retained `acc` from us still sits on their mailbox */
   private clearOnHello = new Set<string>();
-  private budget = { at: 0, left: 0 };
+  /** separate budgets: junk on the public code inbox must not starve the mailbox (BUG-051) */
+  private budget = { inbox: { at: 0, left: 0 }, mail: { at: 0, left: 0 } };
   private timers: ReturnType<typeof setInterval>[] = [];
   private pingTimer: ReturnType<typeof setTimeout> | null = null;
   private lastActivity = '';
@@ -265,6 +277,11 @@ export class FriendsService {
     const t = this.o.now();
     for (const [id, at] of Object.entries(this.data.seen)) if (t - at > EVENT_WINDOW_MS * 2) delete this.data.seen[id];
     for (const [fp, until] of Object.entries(this.data.declined)) if (until < t) delete this.data.declined[fp];
+    // replay counters only for people we know about (BUG-050): friends, pending requests, declined / blocked keys,
+    // codes we asked
+    const keep = new Set<string>([...this.data.friends.map((f) => f.fp), ...this.data.inReq.map((r) => r.fp), ...Object.keys(this.data.declined), ...this.data.blocked]);
+    const asked = new Set(this.data.outReq.map((r) => r.code));
+    for (const fp of Object.keys(this.data.lastN)) if (!keep.has(fp) && !asked.has(codeOf(fp))) delete this.data.lastN[fp];
     safe(() => this.o.store.set(FRIENDS_KEY, JSON.stringify(this.data)));
   }
 
@@ -329,7 +346,7 @@ export class FriendsService {
   private goodbyes = new Map<string, { topic: string; payload: string }>();
   private async prepareGoodbye(f: FriendRecord) {
     const topic = await this.topicFor(f, 'e');
-    const payload = await sealFor(this.me, f.dh, topic, { t: 'ping', st: 'offline', to: f.fp, id: randomId(), ts: this.o.now() });
+    const payload = await sealFor(this.me, f.dh, topic, { t: 'ping', st: 'offline', tab: this.tab, to: f.fp, id: randomId(), ts: this.o.now() });
     this.goodbyes.set(f.fp, { topic, payload });
   }
 
@@ -440,14 +457,34 @@ export class FriendsService {
     const t = this.o.now();
     return this.data.friends
       .map((f) => {
-        const p = this.pres.get(f.fp);
-        const live = p && p.st !== 'offline' && t - p.at < this.o.offlineMs;
-        return { ...f, code: codeOf(f.fp), presence: live ? p!.st : 'offline', moves: live ? p!.mv : undefined } as Friend;
+        const p = this.livePresence(f.fp, t);
+        return { ...f, code: codeOf(f.fp), presence: p ? p.st : 'offline', moves: p ? p.mv : undefined } as Friend;
       })
       .sort((a, b) => {
         const rank = (x: Friend) => (x.presence === 'online' ? 0 : x.presence === 'ingame' ? 1 : 2);
         return rank(a) - rank(b) || b.lastSeen - a.lastSeen || a.name.localeCompare(b.name);
       });
+  }
+  /** the «best» live tab of a friend: in a game > online; null = offline */
+  private livePresence(fp: string, t = this.o.now()): { st: PresenceState; mv?: number } | null {
+    let best: { st: PresenceState; mv?: number } | null = null;
+    for (const p of this.pres.get(fp)?.values() ?? []) {
+      if (p.st === 'offline' || t - p.at >= this.o.offlineMs) continue;
+      if (!best || (p.st === 'ingame' && best.st !== 'ingame')) best = { st: p.st, mv: p.mv };
+    }
+    return best;
+  }
+  private setPresence(fp: string, tab: string, st: PresenceState, mv: number | undefined, at: number) {
+    let m = this.pres.get(fp);
+    if (!m) this.pres.set(fp, (m = new Map()));
+    if (st === 'offline') {
+      m.delete(tab);
+      m.delete(''); // the placeholder set when the friendship began
+    } else {
+      m.set(tab, { st, mv, at });
+      // a misbehaving sender must not grow this without bound
+      if (m.size > 8) m.delete(m.keys().next().value!);
+    }
   }
   friend(fp: string): Friend | null {
     return this.friends().find((f) => f.fp === fp) ?? null;
@@ -585,7 +622,7 @@ export class FriendsService {
 
   private pingBody(want: boolean) {
     const a = this.o.activity();
-    const body: Record<string, unknown> = { t: 'ping', st: a.state, name: this.myName };
+    const body: Record<string, unknown> = { t: 'ping', st: a.state, name: this.myName, tab: this.tab };
     if (a.state === 'ingame' && a.moves) body.mv = a.moves;
     if (want) body.want = true;
     return body;
@@ -610,11 +647,12 @@ export class FriendsService {
     // re-render when someone crossed the offline threshold
     const t = this.o.now();
     let changed = false;
-    for (const [fp, p] of this.pres) {
-      if (p.st !== 'offline' && t - p.at >= this.o.offlineMs) {
-        p.st = 'offline';
-        changed = true;
-        void fp;
+    for (const tabs of this.pres.values()) {
+      for (const [tab, p] of tabs) {
+        if (t - p.at >= this.o.offlineMs) {
+          tabs.delete(tab);
+          changed = true;
+        }
       }
     }
     if (changed) this.emit({ type: 'change' });
@@ -633,7 +671,7 @@ export class FriendsService {
     const id = randomId();
     const inv = this.invites.send(id, fp, game);
     if (!inv) return null;
-    const ok = await this.sendEvent(f, { t: 'inv', iid: id, kind: game.kind, room: game.room, color: game.color, time: game.time, exp: this.o.now() + INVITE_TTL_MS, name: this.myName });
+    const ok = await this.sendEvent(f, { t: 'inv', iid: id, kind: game.kind, room: game.room, color: game.color, time: game.time, exp: this.o.now() + INVITE_TTL_MS, name: this.myName, tab: this.tab });
     if (!ok) {
       this.invites.cancel(fp);
       return null;
@@ -647,23 +685,28 @@ export class FriendsService {
     return inv;
   }
   /** the user's answer; accept → state `accepting` (call `joined(id)` once in the room) */
-  async answerInvite(id: string, a: 'accept' | 'decline' | 'later'): Promise<InInvite | null> {
-    const inv = this.invites.answer(id, a);
+  async answerInvite(id: string, a: 'accept' | 'decline' | 'later' | 'busy'): Promise<InInvite | null> {
+    const inv = this.invites.answer(id, a === 'busy' ? 'decline' : a);
     if (!inv) return null;
     if (a !== 'later') {
       const f = this.data.friends.find((x) => x.fp === inv.from);
-      if (f) await this.sendEvent(f, { t: 'inv-a', iid: id, a });
-      safe(() => this.bc?.postMessage({ t: 'inv', id, a }));
+      // «busy»: a decline that tells the friend why (I am in a live online game)
+      if (f) await this.sendEvent(f, a === 'busy' ? { t: 'inv-a', iid: id, a: 'decline', why: 'busy' } : { t: 'inv-a', iid: id, a });
+      safe(() => this.bc?.postMessage({ t: 'inv', id, a: a === 'busy' ? 'decline' : a }));
     }
     return inv;
   }
 
   // ---------------------------------------------------------------- receiving
 
-  private takeBudget() {
+  private takeBudget(which: 'inbox' | 'mail') {
     const t = this.o.now();
-    if (t - this.budget.at >= 1000) this.budget = { at: t, left: this.o.budgetPerSec };
-    return this.budget.left-- > 0;
+    const b = this.budget[which];
+    if (t - b.at >= 1000) {
+      b.at = t;
+      b.left = this.o.budgetPerSec;
+    }
+    return b.left-- > 0;
   }
   private rateOk(fp: string, invite: boolean) {
     const t = this.o.now();
@@ -682,11 +725,16 @@ export class FriendsService {
     if (this.stopped || !this.inbox || typeof topic !== 'string') return;
     const payload = typeof raw === 'string' ? raw : raw instanceof Uint8Array ? new TextDecoder().decode(raw) : null;
     if (!payload || payload.length > MAX_FRIEND_PAYLOAD) return; // empty retained clears carry nothing
-    if (!this.takeBudget()) return;
-    if (topic.startsWith(this.inbox.prefix + '/r/')) return this.onRequest(topic, payload);
+    if (topic.startsWith(this.inbox.prefix + '/r/')) {
+      // the sender tag is a hash (32 hex) — anything else is junk, dropped before it costs budget
+      if (!/^[0-9a-f]{32}$/.test(topic.slice(this.inbox.prefix.length + 3)) || !payload.startsWith('r1.')) return;
+      if (!this.takeBudget('inbox')) return;
+      return this.onRequest(topic, payload);
+    }
     if (!topic.startsWith(this.mailbox + '/')) return;
     const [kind, tag, ...rest] = topic.slice(this.mailbox.length + 1).split('/');
-    if (rest.length || (kind !== 's' && kind !== 'e') || !/^[0-9a-f]{32}$/.test(tag ?? '')) return;
+    if (rest.length || (kind !== 's' && kind !== 'e') || !/^[0-9a-f]{32}$/.test(tag ?? '') || !payload.startsWith('e1.')) return;
+    if (!this.takeBudget('mail')) return;
     const m = await openMine(this.me, topic, payload);
     if (!m || this.stopped || m.fp === this.me.fp) return;
     if (m.body.to !== this.me.fp || (await pairTag(this.me.fp, m.fp)) !== tag) return;
@@ -706,6 +754,9 @@ export class FriendsService {
     if (!m || this.stopped || m.fp === this.me.fp) return;
     if (m.body.to !== this.me.code || topic.slice(this.inbox!.prefix.length + 3) !== (await requestTag(m.fp))) return;
     if (this.isBlocked(m.fp) || (this.data.declined[m.fp] ?? 0) > this.o.now()) return;
+    // a stranger beyond the cap costs nothing, not even a replay counter (BUG-050)
+    const known = this.isFriend(m.fp) || this.data.inReq.some((r) => r.fp === m.fp) || this.data.outReq.some((r) => r.code === codeOf(m.fp));
+    if (!known && (m.body.t !== 'req' || this.data.inReq.length >= MAX_IN_REQUESTS)) return;
     if (!this.fresh(m.fp, m.body.n)) return;
     const name = cleanName(m.body.name);
     if (m.body.t === 'unreq') {
@@ -752,6 +803,7 @@ export class FriendsService {
   }
 
   private async onState(m: Opened) {
+    if (!this.isFriend(m.fp) && !(m.body.t === 'acc' && this.data.outReq.some((r) => r.code === codeOf(m.fp)))) return;
     if (!this.fresh(m.fp, m.body.n)) return;
     const friend = this.data.friends.find((f) => f.fp === m.fp);
     if (m.body.t === 'acc') {
@@ -769,7 +821,7 @@ export class FriendsService {
       this.save();
       const { topic } = await this.requestTopic(code);
       this.publishRetained(topic, '');
-      this.pres.set(m.fp, { st: 'online', at: this.o.now() });
+      this.setPresence(m.fp, '', 'online', undefined, this.o.now());
       this.emit({ type: 'friendAdded', friend: rec });
       this.emit({ type: 'change' });
       void this.sendEvent(rec, this.pingBody(true));
@@ -809,7 +861,17 @@ export class FriendsService {
       case 'ping': {
         const st: PresenceState = b.st === 'ingame' ? 'ingame' : b.st === 'offline' ? 'offline' : 'online';
         const mv = typeof b.mv === 'number' && b.mv > 0 && b.mv < 1000 ? Math.floor(b.mv) : undefined;
-        this.pres.set(m.fp, { st, mv, at: t });
+        const tab = tabOf(b.tab);
+        this.setPresence(m.fp, tab, st, mv, t);
+        // the friend closed the tab that hosts the room of an invitation: the room is gone with it (BUG-052)
+        if (st === 'offline') {
+          const alive = !!this.livePresence(m.fp, t);
+          for (const inv of [...this.invites.in.values()]) {
+            if (inv.from !== m.fp) continue;
+            const it = this.inviteTab.get(inv.id);
+            if (it === tab || !alive) this.invites.cancelled(m.fp, inv.id);
+          }
+        }
         if (b.want === true && t - (this.lastReply.get(m.fp) ?? 0) >= PING_REPLY_MIN_MS) {
           this.lastReply.set(m.fp, t);
           void this.sendEvent(friend, this.pingBody(false));
@@ -819,18 +881,23 @@ export class FriendsService {
       case 'inv': {
         const game = parseInviteGame(b);
         if (!game || typeof b.iid !== 'string' || !ID_RE.test(b.iid) || typeof b.exp !== 'number') break;
-        const p = this.pres.get(m.fp);
-        if (!p || p.st === 'offline') this.pres.set(m.fp, { st: 'online', at: t });
-        else p.at = t;
+        const tab = tabOf(b.tab);
+        const p = this.pres.get(m.fp)?.get(tab);
+        if (p) p.at = t;
+        else this.setPresence(m.fp, tab, 'online', undefined, t);
         const inv = this.invites.received(b.iid, m.fp, game, b.exp - b.ts);
-        if (inv) this.emit({ type: 'invite', invite: inv });
+        if (inv) {
+          this.inviteTab.set(inv.id, tab);
+          if (this.inviteTab.size > 200) this.inviteTab.delete(this.inviteTab.keys().next().value!);
+          this.emit({ type: 'invite', invite: inv });
+        }
         break;
       }
       case 'inv-x':
         if (typeof b.iid === 'string') this.invites.cancelled(m.fp, b.iid);
         break;
       case 'inv-a':
-        if (typeof b.iid === 'string' && (b.a === 'accept' || b.a === 'decline')) this.invites.answered(m.fp, b.iid, b.a);
+        if (typeof b.iid === 'string' && (b.a === 'accept' || b.a === 'decline')) this.invites.answered(m.fp, b.iid, b.a, b.why === 'busy');
         break;
     }
     this.save();

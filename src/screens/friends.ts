@@ -10,7 +10,7 @@ import { readJson, writeJson } from '../core/storage.ts';
 import { RELEASES_URL, SITE_URL, social, inviteInfo, type Friend, type InInvite, type OutInvite } from '../social.ts';
 import { STANDALONE } from '../target.ts';
 import { clear, confirmButton, copyText, h, icon } from '../ui/dom.ts';
-import { favatar } from '../ui/invite-card.ts';
+import { BUSY_NOTE, favatar } from '../ui/invite-card.ts';
 import { pageHead } from '../ui/widgets.ts';
 
 const PHONE = '(max-width: 699px)';
@@ -114,7 +114,9 @@ export function createFriendsScreen(): Screen {
         h('div.fcode', { 'aria-label': code, 'data-code': code }, h('span.pre', { text: g[0] }), h('span.sep', { text: '–' }), h('span.grp', { text: g[1] }), h('span.sep', { text: '–' }), h('span.grp', { text: g[2] })),
       ),
       h('div.acts', null, copyLink, copyCode),
-      h('p.hint', { text: 'Друг открывает ссылку — вам приходит запрос. Код можно продиктовать.' }),
+      store.persistent
+        ? h('p.hint', { text: 'Друг открывает ссылку — вам приходит запрос. Код можно продиктовать.' })
+        : h('p.hint.fr-volatile', { role: 'note', text: 'Браузер не сохраняет данные этого сайта — после перезагрузки у вас будет новый код, а список друзей пропадёт. Разрешите сайту хранить данные, чтобы код не менялся.' }),
     );
   }
   async function flash(btn: HTMLButtonElement, text: string, label: string) {
@@ -272,7 +274,7 @@ export function createFriendsScreen(): Screen {
       const at = declinedShown.get(inv.id) ?? inv.changedAt;
       declinedShown.set(inv.id, at);
       if (Date.now() - at > 6000) return null;
-      return h('div.fr-strip.fr-out', { 'data-state': 'declined', role: 'status' }, h('span.dot.off'), h('span', { text: SENT_COPY.declined(first) }));
+      return h('div.fr-strip.fr-out', { 'data-state': 'declined', role: 'status' }, h('span.dot.off'), h('span', { text: inv.busy ? `${first} сейчас в партии — пригласите после неё` : SENT_COPY.declined(first) }));
     }
     if (inv.state === 'expired')
       return h(
@@ -287,13 +289,15 @@ export function createFriendsScreen(): Screen {
   }
   function inStrip(f: Friend, inv: InInvite | undefined): HTMLElement | null {
     if (!inv) return null;
+    // my own online game is live: no «Принять» that would throw it away (BUG-058)
+    const busy = social.busy();
     return h(
       'div.fr-strip.ok.fr-in',
       { 'data-exp': String(inv.expiresAt) },
       h('span', null, h('b', { text: f.name.split(' ')[0] }), ' приглашает · ', inviteGameLine(inviteInfo(inv)), ' · ', h('b.mono.fr-left', { text: mmss(inv.expiresAt - Date.now()) })),
       h('span.sp'),
       h('button.btn-ghost.fr-in-decline', { type: 'button', text: 'Отклонить', onclick: () => void social.declineInvite(inv.id) }),
-      h('button.btn-primary.fr-in-accept', { type: 'button', text: 'Принять', onclick: () => void social.acceptInvite(inv.id) }),
+      h('button.btn-primary.fr-in-accept', { type: 'button', text: busy ? 'Я в партии' : 'Принять', title: busy ? BUSY_NOTE : null, onclick: () => void social.acceptInvite(inv.id) }),
     );
   }
 

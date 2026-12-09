@@ -679,7 +679,7 @@ and `desktop/out/Khod-1.4.0-linux-x86_64.AppImage`; Chromium 1243 at 1400×900 a
 motion. Core over `MockMqttNet` (vitest). Real X11 pointer input through XTest (`tests/e2e/xclick.py`, ctypes only).
 Screenshots: `/mnt/project-files/chess/screenshots/tester-round7/`.
 
-Summary round 7: **1 critical, 3 major, 7 minor, 2 trivial** (BUG-048…BUG-060, 13 bugs).
+Summary round 7: **1 critical, 3 major, 7 minor, 2 trivial** (BUG-048…BUG-060, 13 bugs). **All 13 fixed** in desktop 1.4.1 (chess-programmer); the tester's tests are unchanged and pass.
 
 ### How to run (round 7)
 
@@ -706,6 +706,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
   `screen.getCursorScreenPoint()` in main (e.g. every 100 ms while the toast is visible) and toggle
   `setIgnoreMouseEvents` from main when the cursor is over a card rectangle reported by the page.
 - **Test:** `tests/e2e/tester-r7-electron.mjs` «BUG-060» (screenshots `e-toast-window-two*.png`)
+- **Status: Fixed** — `desktop/main.cjs`: click-through (`setIgnoreMouseEvents(true, { forward: true })`) only on macOS / Windows (`CLICK_THROUGH`); on Linux the toast window always takes the mouse and is sized exactly to the cards: `toast-window.ts` reports the stack height (+ body padding; `body.scrollHeight` never shrank below the window) on every change (ResizeObserver), main no longer floors it at one card and pre-grows only when a card is added. Bottom-anchored, so after «Позже» the next card sits where the old one was.
 
 ### BUG-049 · major · Friend request: the ECDH key is not signed — anyone who knows the code can swap it
 - **Steps:** Аня sends a request to Борис (Борис offline). Mallory knows Борис's code (it is in every shared link).
@@ -723,6 +724,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** sign `d` too (e.g. `khod-friends/1|<topic>|<d>|<b>`, or put `dh` inside `b`) and reject a
   mismatch; keep accepting `d` only from a verified message.
 - **Test:** `tests/friends-tester.test.ts` «BUG-049»
+- **Status: Fixed** — the signed data is now `khod-friends/2|<topic>|<ECDH key>|<body>` (`friend-crypto.ts` `sigData`): `d` is covered by the ECDSA signature, a re-wrapped request fails verification (`openRequest` → null). Protocol tag bumped to `/2` (1.4.0 clients cannot talk to 1.4.1 — the feature shipped in 1.4.0 only).
 
 ### BUG-057 · major · A second invitation silently destroys the room of the first one
 - **Steps:** Аня has two friends online. «Пригласить» Борис (Партия) → while «Ждём ответа» she invites Вера
@@ -737,6 +739,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
   title «Сначала дождитесь ответа …») — simplest; or send the *same* room to the next friend; or let `inviteRooms`
   host several rooms. Also cancel the outgoing invitation (`inv-x`) whenever its room is dropped.
 - **Test:** `tests/e2e/tester-r7-friends.mjs` r4 «BUG-057» (screenshots `r4-*.png`)
+- **Status: Fixed** — one waiting room at a time, shared: a second invitation with the same settings goes into the same room (`social.ts` `hosted`); whoever accepts first plays, the other waiting invitations into that room get `inv-x` at once; the room is dropped only when no invitation into it can still be answered and none was accepted. Different settings while one waits → «Сначала дождитесь ответа от … или отмените то приглашение». A room created by hand in «Игра по сети» is never thrown away: `hostForInvite` refuses with «У вас уже создана партия с кодом …». Leaving / replacing a room by any path (`OnlineView.leaveRoom`, `cancelCoop` → `inviteRooms.onGone`) cancels the invitations into it.
 
 ### BUG-058 · major · «Принять» during a live online game silently abandons that game
 - **Steps:** Борис plays Дина online (1. e4 e5). Аня invites Борис (her row shows him «в партии · 1-й ход», the
@@ -750,6 +753,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** in `acceptInvite` check `inviteRooms.busy()`; show the card state «Сначала закончите партию» or a
   two-step «Принять» («Выйти из текущей партии?») like «Сдаться».
 - **Test:** `tests/e2e/tester-r7-friends.mjs` r5 «BUG-058» (screenshots `r5-*.png`)
+- **Status: Fixed** — while my own online game is live (`inviteRooms.busy()`) an invitation card is in the «busy» state: «Вы сейчас в партии по сети — принять можно после неё», main button «Я в партии» (+ «Позже»); pressing it (or «Принять» on the friends strip / the system notification) answers a decline with `why: 'busy'` — the game is never left; the sender's strip says «Борис сейчас в партии — пригласите после неё». Cards switch back to «Принять» within 0.5 s after the game ends. In the Electron toast window a «busy» press does not raise the main window.
 
 ### BUG-050 · minor · Strangers' requests grow the stored friends state without limit
 - **Steps:** with Борис's code, publish requests from many throw-away keys into his inbox (each key: one signature).
@@ -762,6 +766,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** check the cap first; keep `lastN` only for friends, pending requests and declined keys (prune
   in `save()`), or cap it (LRU 300).
 - **Test:** `tests/friends-tester.test.ts` «BUG-050»
+- **Status: Fixed** — `onRequest` drops a stranger (not a friend, no pending request, no own request to that code) before `fresh()` when it is not a `req` or the 20 slots are full; `onState` counts only friends / `acc` for an own request; `save()` keeps `lastN` only for friends, pending requests, declined / blocked keys and codes we asked.
 
 ### BUG-051 · minor · Junk on the public code inbox starves friends' invitations
 - **Steps:** Аня and Борис are friends. Someone with Борис's code publishes 150 junk messages on
@@ -773,6 +778,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** separate budgets for the code inbox and the mailbox (the mailbox topic is not public), and drop
   inbox payloads with a sender tag that does not match before spending budget on decryption.
 - **Test:** `tests/friends-tester.test.ts` «BUG-051»
+- **Status: Fixed** — separate per-second budgets for the code inbox and the mailbox; inbox payloads with a malformed sender tag or not `r1.` (mailbox: not `e1.`) are dropped before spending budget.
 
 ### BUG-052 · minor · The inviter leaves — the friend's invitation stays open for 2 minutes
 - **Steps:** Аня invites Борис; Аня closes the tab / quits the app (the «offline» goodbye ping goes out, Борис sees
@@ -782,6 +788,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** on `goodbye()` also send pre-sealed `inv-x` for a waiting invitation, and/or on the receiver mark
   invitations from a friend who went `offline` as cancelled.
 - **Test:** `tests/friends-tester.test.ts` «BUG-052»
+- **Status: Fixed** — pings and invitations carry a per-instance tab id; an «offline» goodbye from the tab that sent an invitation (or the last live tab of that friend) cancels the invitation on the receiver (toast / notification close).
 
 ### BUG-053 · minor · «Принять» in the last second is lost on the inviter's side
 - **Steps:** 150 ms network each way. The friend presses «Принять» when the ring shows 0:01.
@@ -793,6 +800,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** a grace period on the sender (accept answers up to ~10 s after expiry, drop the room only then),
   or give the receiver `ttl − 5 s`.
 - **Test:** `tests/friends-tester.test.ts` «BUG-053»
+- **Status: Fixed** — `InviteBook.answered()` accepts an «accept» up to `LATE_ANSWER_MS` (10 s) after the sender's expiry (expired → accepted); `social.ts` drops an expired room only after that grace period.
 
 ### BUG-055 · minor · A malformed `#friend=` link leaves the app empty
 - **Steps:** open `…/#friend=KHOD-7F3K-Q9Z%` (a link cut or mangled by a messenger).
@@ -803,6 +811,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
   `main.ts` before `show('menu')` / `splashReady()`. (`parseFriendCode` has the same call — BUG-048.)
 - **Suggested fix:** `try { decodeURIComponent(…) } catch { raw }`; never throw at the top level of `main.ts`.
 - **Test:** `tests/e2e/tester-r7-friends.mjs` r2 «BUG-055» (screenshot `r2-malformed-link.png`)
+- **Status: Fixed** — `main.ts` `friendFromHash()` uses `safeDecode()` and is wrapped in try/catch: a broken link opens «Друзья» with «Такого кода не бывает» (or the menu).
 
 ### BUG-056 · minor · «Вдвоём против Фишера» invitation shows the opposite team colour to the friend
 - **Steps:** composer → «Против Фишера», «Цвет команды: Белые». Preview: «Борис увидит: вдвоём против Фишера · за
@@ -813,6 +822,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Cause:** `social.sendInvite()` computes `theirs = opposite(o.color)` for both kinds.
 - **Suggested fix:** `color: o.kind === 'fischer' ? o.color : theirs`.
 - **Test:** `tests/e2e/tester-r7-friends.mjs` r3 «BUG-056» (screenshot `r3-fischer-toast.png`)
+- **Status: Fixed** — `sendInvite`: «Вдвоём против Фишера» sends the team colour as is (`o.kind === 'fischer' ? o.color : opposite`).
 
 ### BUG-059 · minor · Without storage the friend code changes on every load, with no warning
 - **Steps:** localStorage unavailable (privacy mode, blocked site data). Open «Друзья», note the code, reload.
@@ -823,6 +833,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Suggested fix:** when `!store.persistent`, show a line in «Мой код»: «Браузер не даёт сохранять данные — код и
   друзья пропадут после перезагрузки» (and maybe disable «Скопировать ссылку»).
 - **Test:** `tests/e2e/tester-r7-friends.mjs` r8 «BUG-059» (screenshot `r8-storage-denied-friends.png`)
+- **Status: Fixed** — when `store.persistent` is false, «Ваш код друга» shows «Браузер не сохраняет данные этого сайта — после перезагрузки у вас будет новый код, а список друзей пропадёт…» instead of the hint.
 
 ### BUG-048 · trivial · A «%» in the friend code field throws instead of showing the error
 - **Steps:** «Добавить друга» → type `KHOD-7F3K-Q9Z%` → «Отправить».
@@ -831,6 +842,7 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
 - **Cause:** `parseFriendCode()` (design/social.ts) calls `decodeURIComponent()` on any input.
 - **Suggested fix:** decode only the `#friend=` part and inside try/catch.
 - **Test:** `tests/friends-tester.test.ts` «BUG-048», `tests/e2e/tester-r7-friends.mjs` r2
+- **Status: Fixed** — `design/social.ts`: `safeDecode()` (decodeURIComponent that returns the raw text on URIError) in `parseFriendCode`.
 
 ### BUG-054 · trivial · Two tabs of one profile: closing one shows the player offline to friends
 - **Steps:** Аня has «Ход» open in two tabs; she closes one.
@@ -841,3 +853,4 @@ xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
   when no other tab answers a «who is alive» message), or include a per-tab id in pings and let the receiver count
   live tabs.
 - **Test:** `tests/friends-tester.test.ts` «BUG-054»
+- **Status: Fixed** — receiver keeps presence per tab id (`fp → tab → {st, mv, at}`); an «offline» ping removes only that tab, the friend is offline when no tab is alive (≤ 8 tabs per friend kept).

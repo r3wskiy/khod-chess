@@ -140,7 +140,15 @@ describe('invite state machine', () => {
     t += 1;
     book.tick();
     expect(b.state).toBe('expired');
-    expect(book.answered('kfriend', 'id00000003', 'accept')).toBeNull(); // too late
+    t += 10_001;
+    expect(book.answered('kfriend', 'id00000003', 'accept')).toBeNull(); // too late, even with the grace period
+    // BUG-053: an acceptance right after the sender's expiry (the friend pressed in the last second) still counts
+    const late = book.send('id00000005', 'kfriend', game)!;
+    t += 120_000 + 300;
+    book.tick();
+    expect(late.state).toBe('expired');
+    expect(book.answered('kfriend', 'id00000005', 'decline')).toBeNull();
+    expect(book.answered('kfriend', 'id00000005', 'accept')?.state).toBe('accepted');
     const c = book.send('id00000004', 'kfriend', game)!;
     expect(book.cancel('kfriend')?.state).toBe('cancelled');
     expect(c.state).toBe('cancelled');

@@ -61,3 +61,7 @@ button.linkish { display: inline; min-height: 0; padding: 0; border: 0; backgrou
 /* splash hand-off: no fill after the end — a leftover identity transform on #app would become the containing block
    of the fixed phone tab bar / toast stack */
 .app-enter--go { animation-fill-mode: backwards; }
+/* BUG-059: no storage → the code is temporary */
+.mycode .hint.fr-volatile { color: var(--text); border-left: 3px solid var(--q-mistake); padding-left: var(--s2, 8px); }
+/* BUG-058: during my own live game the card does not offer «Принять» */
+.invite.busy .iv-line { color: var(--text); white-space: normal; }

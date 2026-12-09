@@ -112,9 +112,18 @@ export const formatFriendCode = (body8: string) => `${FRIEND_CODE_PREFIX}-${body
  * Lenient input: «khod 7f3k q9zd», «7F3K-Q9ZD», a pasted link «…#friend=KHOD-7F3K-Q9ZD». Returns the 8-char body
  * or null. Looks-alike are forgiven: O→… is NOT guessed (would be ambiguous) — the field shows the error instead.
  */
+/** decodeURIComponent that never throws (a stray «%» or a link cut by a messenger → the raw text) */
+export function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
 export function parseFriendCode(input: string): string | null {
+  if (typeof input !== 'string') return null;
   const hash = /#friend=([^&\s]+)/.exec(input);
-  let s = decodeURIComponent(hash ? hash[1] : input).toUpperCase().replace(/[\s\-_.·]/g, '');
+  let s = safeDecode(hash ? hash[1] : input).toUpperCase().replace(/[\s\-_.·]/g, '');
   if (s.startsWith(FRIEND_CODE_PREFIX)) s = s.slice(FRIEND_CODE_PREFIX.length);
   return s.length === 8 && [...s].every((ch) => FRIEND_CODE_ALPHABET.includes(ch)) ? s : null;
 }

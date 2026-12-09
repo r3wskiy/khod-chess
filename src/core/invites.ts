@@ -33,6 +33,8 @@ export interface OutInvite extends InviteGame {
   expiresAt: number;
   /** when the state last changed */
   changedAt: number;
+  /** declined because the friend is in a live online game right now (BUG-058) */
+  busy?: boolean;
 }
 
 export type InState = 'pending' | 'later' | 'accepting' | 'accepted' | 'declined' | 'expired' | 'cancelled' | 'replaced';
@@ -44,6 +46,13 @@ export interface InInvite extends InviteGame {
   expiresAt: number;
   changedAt: number;
 }
+
+/**
+ * Late answers (BUG-053): the receiver's 2 minutes start when the invitation arrives, the sender's when it is sent,
+ * so «Принять» in the friend's last second reaches the sender a little after its own expiry. An acceptance up to
+ * this long after expiry still counts (the room is dropped only after it — see social.ts).
+ */
+export const LATE_ANSWER_MS = 10_000;
 
 export const ID_RE = /^[A-Za-z0-9_-]{8,32}$/;
 const KINDS = ['game', 'fischer'];
@@ -105,10 +114,16 @@ export class InviteBook {
     this.emit({ type: 'out', invite: inv });
   }
   /** the friend answered; ignored unless it matches the waiting invitation from us to them */
-  answered(from: string, id: string, answer: 'accept' | 'decline'): OutInvite | null {
+  answered(from: string, id: string, answer: 'accept' | 'decline', busy = false): OutInvite | null {
     this.tick();
     const inv = this.out.get(from);
-    if (!inv || inv.id !== id || inv.state !== 'waiting') return null;
+    if (!inv || inv.id !== id) return null;
+    if (inv.state === 'expired' && answer === 'accept' && this.now() - inv.expiresAt <= LATE_ANSWER_MS) {
+      this.setOut(inv, 'accepted');
+      return inv;
+    }
+    if (inv.state !== 'waiting') return null;
+    if (answer === 'decline' && busy) inv.busy = true;
     this.setOut(inv, answer === 'accept' ? 'accepted' : 'declined');
     return inv;
   }

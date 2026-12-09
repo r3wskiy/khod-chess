@@ -287,7 +287,7 @@ class OnlineView {
     if (!this.transport) return;
     const tc = timeSpec(this.pendingTime).tc as TimeControl | null;
     if (!this.opts.presetName) updateSettings({ onlineColor: this.pendingColor, onlineTime: this.pendingTime });
-    this.g?.leave();
+    this.leaveRoom();
     const g = new OnlineGame(this.transport, { store: this.opts.store });
     this.attach(g);
     try {
@@ -314,7 +314,7 @@ class OnlineView {
       this.maybeEnterGame(true);
       return;
     }
-    this.g?.leave();
+    this.leaveRoom();
     const g = new OnlineGame(this.transport, { store: this.opts.store });
     this.attach(g);
     this.joinErr.textContent = '';
@@ -363,10 +363,19 @@ class OnlineView {
     this.joinTimer = window.setTimeout(check, NOT_FOUND_MS);
   }
 
+  /** leave the current ordinary room (friends' invitations into it are cancelled: BUG-057) */
+  private leaveRoom() {
+    const g = this.g;
+    if (!g) return;
+    const code = g.getState().code;
+    g.leave();
+    if (code && this === mainView) roomGone(code);
+  }
+
   /** leave the room and go back to the lobby (the game stays saved for rejoining by code) */
   leaveGame(forget = false) {
     const code = this.st?.code;
-    this.g?.leave();
+    this.leaveRoom();
     if (forget && code) this.g?.forget(code);
     this.detach();
     this.g = null;
@@ -694,6 +703,7 @@ class OnlineView {
     const code = this.coopSt?.code;
     this.detachCoop();
     g.leave();
+    if (code && this === mainView) roomGone(code);
     if (forget && code) g.forget(code);
     this.coop = null;
     this.coopSt = null;
@@ -1141,10 +1151,23 @@ class OnlineView {
     if (st && this.mode === 'game' && !st.result && st.status !== 'left' && st.role !== 'spectator') return { moves: Math.floor(st.moves.length / 2) + 1 };
     return null;
   }
-  /** create a room for an invitation (in the background: the lobby shows «ждём соперника»); its code, or null */
-  async hostForInvite(kind: 'game' | 'fischer', color: Color | 'random', time: TimeId): Promise<string | null> {
+  /** my own room that waits for an opponent / partner (created in «Игра по сети» or for an invitation) */
+  waitingRoom(): { code: string; kind: 'game' | 'fischer' } | null {
+    const st = this.g ? this.g.getState() : null;
+    if (st && st.code && st.role === 'host' && st.status !== 'left' && !st.result && !st.opponentPresent && !st.moves.length) return { code: st.code, kind: 'game' };
+    const cs = this.coop ? this.coop.getState() : null;
+    if (cs && cs.code && cs.role === 'host' && cs.status !== 'left' && !cs.result && !cs.partnerPresent && !cs.moves.length) return { code: cs.code, kind: 'fischer' };
+    return null;
+  }
+  /**
+   * Create a room for an invitation (in the background: the lobby shows «ждём соперника»): its code, an error text
+   * (a room created by hand waits — it is not thrown away for an invitation, BUG-057), or null.
+   */
+  async hostForInvite(kind: 'game' | 'fischer', color: Color | 'random', time: TimeId): Promise<string | { error: string } | null> {
     await this.init();
     if (!this.transport) return null;
+    const w = this.waitingRoom();
+    if (w) return { error: `У вас уже создана партия с кодом ${w.code.toUpperCase()} — отмените её в «Игра по сети» или дождитесь соперника` };
     if (kind === 'fischer') {
       this.coopColor = color;
       this.setLobbyMode('fischer');
@@ -1173,12 +1196,22 @@ export function activeOnlineSummary() {
   return mainView?.summary() ?? null;
 }
 
+const goneFns = new Set<(code: string) => void>();
+function roomGone(code: string) {
+  for (const fn of goneFns) fn(code);
+}
+
 /** friends' invitations: the online screen owns the rooms (one OnlineView for the whole app) */
 export const inviteRooms = {
   busy: () => mainView?.busy() ?? false,
   activity: () => mainView?.activity() ?? null,
   host: (kind: 'game' | 'fischer', color: Color | 'random', time: TimeId) => mainView?.hostForInvite(kind, color, time) ?? Promise.resolve(null),
   drop: (code: string) => mainView?.dropInvitedRoom(code),
+  /** a room was left (by hand, or replaced by another one): invitations into it must be cancelled */
+  onGone(fn: (code: string) => void) {
+    goneFns.add(fn);
+    return () => void goneFns.delete(fn);
+  },
 };
 
 export function createOnlineScreen(): Screen {

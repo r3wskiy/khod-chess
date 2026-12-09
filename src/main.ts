@@ -25,7 +25,7 @@ import { createBotsScreen } from './screens/bots.ts';
 import { createFischerScreen } from './screens/fischer.ts';
 import { createFriendsScreen } from './screens/friends.ts';
 import { desktopBridge, initSocial, social, socialActivityChanged } from './social.ts';
-import { socialIcon } from '../design/social.ts';
+import { safeDecode, socialIcon } from '../design/social.ts';
 import { createMenuScreen } from './screens/menu.ts';
 import { createOnlineScreen } from './screens/online.ts';
 import { createPlayScreen } from './screens/play.ts';
@@ -253,11 +253,16 @@ store.remove('ui.tab');
 initSocial();
 /** a friend's link: …/#friend=KHOD-7F3K-Q9ZD → «Друзья» with «Отправить запрос?» */
 function friendFromHash(): boolean {
-  const m = /#friend=([^&\s]+)/.exec(location.hash);
-  if (!m) return false;
-  window.history.replaceState(null, '', location.pathname + location.search);
-  show('friends', { friends: { add: decodeURIComponent(m[1]) } });
-  return true;
+  try {
+    const m = /#friend=([^&\s]+)/.exec(location.hash);
+    if (!m) return false;
+    window.history.replaceState(null, '', location.pathname + location.search);
+    show('friends', { friends: { add: safeDecode(m[1]) } });
+    return true;
+  } catch (e) {
+    console.error(e);
+    return false;
+  }
 }
 if (!friendFromHash()) show('menu');
 window.addEventListener('hashchange', () => void friendFromHash());

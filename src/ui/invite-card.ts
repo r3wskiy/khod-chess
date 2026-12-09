@@ -14,7 +14,13 @@ export interface CardData {
   /** local ms */
   expiresAt?: number;
   ttl?: number;
-  state: 'open' | 'accepting' | 'expired';
+  /**
+   * busy = my own online game is live: the card cannot throw it away (BUG-058) — its main button answers «я в
+   * партии»; when the game is over the card turns back to «Принять»
+   */
+  state: 'open' | 'accepting' | 'expired' | 'busy';
+  /** busy state: why «Принять» is not offered */
+  note?: string;
 }
 export interface CardActions {
   accept(): void;
@@ -22,6 +28,7 @@ export interface CardActions {
 }
 
 const C = 2 * Math.PI * 22;
+export const BUSY_NOTE = 'Вы сейчас в партии по сети — принять можно после неё';
 const LOW_MS = 20_000;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -100,7 +107,7 @@ export class InviteCard {
   }
 
   update(d: CardData) {
-    const changed = d.state !== this.data.state;
+    const changed = d.state !== this.data.state || d.note !== this.data.note;
     this.data = d;
     if (changed) this.render();
     else this.tick();
@@ -120,8 +127,20 @@ export class InviteCard {
     const req = d.type === 'request';
     this.el.classList.toggle('accepting', d.state === 'accepting');
     this.el.classList.toggle('expired', d.state === 'expired');
+    this.el.classList.toggle('busy', d.state === 'busy');
+    // keyboard users keep their place when the buttons are rebuilt
+    const hadFocus = this.el.contains(document.activeElement) && document.activeElement !== this.el;
     this.acts.replaceChildren();
-    if (d.state === 'expired') {
+    if (d.state === 'busy') {
+      this.lineEl.textContent = d.note || BUSY_NOTE;
+      const busy = this.button('btn-primary iv-accept iv-busy', 'Я в партии', null, () => this.actions.accept());
+      busy.setAttribute('aria-label', `Ответить ${d.name}: я сейчас в партии`);
+      busy.title = 'Друг узнает, что вы в партии, и сможет пригласить вас позже';
+      this.acts.append(
+        busy,
+        this.button('btn-later iv-later', TOAST_COPY.later, null, () => this.actions.later()),
+      );
+    } else if (d.state === 'expired') {
       this.lineEl.textContent = TOAST_COPY.expired;
       if (this.time) this.time.hidden = true;
       this.acts.append(this.button('btn-later', 'Закрыть', null, () => this.actions.later()));
@@ -143,6 +162,7 @@ export class InviteCard {
         this.button('btn-later iv-later', TOAST_COPY.later, null, () => this.actions.later()),
       );
     }
+    if (hadFocus) this.focusFirst();
     this.tick();
   }
 

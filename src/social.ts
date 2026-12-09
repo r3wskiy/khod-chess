@@ -8,7 +8,7 @@ import { webNotification, type InviteInfo } from '../design/social.ts';
 import type { SocialSoundName } from '../design/social-sounds.ts';
 import { go, settings, store } from './app.ts';
 import type { Friend, FriendsService, FriendsStatus, IncomingRequest } from './core/friends.ts';
-import type { InInvite, OutInvite } from './core/invites.ts';
+import { LATE_ANSWER_MS, type InInvite, type OutInvite } from './core/invites.ts';
 import { inviteRooms } from './screens/online.ts';
 import { sfxSocial, unlockAudio } from './sound.ts';
 import { STANDALONE } from './target.ts';
@@ -52,6 +52,12 @@ let deskPrefs = { background: true, inviteSound: true, dndUntil: 0 };
 /** invites shown in the desktop toast window */
 const inWindow = new Set<string>();
 const requestToasts = new Set<string>();
+/**
+ * The room that my waiting invitations point to, with the composer's choice. One room at a time: a second friend
+ * invited while the first one has not answered gets the same room (BUG-057) — whoever accepts first plays, the
+ * other invitation is cancelled.
+ */
+const hosted = new Map<string, { kind: 'game' | 'fischer'; color: 'w' | 'b' | 'random'; time: string }>();
 
 export const social = {
   available: STANDALONE,
@@ -76,6 +82,8 @@ export const social = {
     desktopBridge()?.setPref?.(key, value);
     changed();
   },
+  /** my own online game is live (invitations cannot be accepted right now) */
+  busy: () => inviteRooms.busy(),
   acceptInvite,
   declineInvite,
   laterInvite,
@@ -131,8 +139,23 @@ export function initSocial() {
     changed();
     return s;
   })();
+  // a room left by hand / replaced: the invitations into it are cancelled (the friend would find no game)
+  inviteRooms.onGone((code) => {
+    hosted.delete(code);
+    for (const inv of [...(svc?.invites.out.values() ?? [])]) if (inv.room === code && inv.state === 'waiting') void svc?.cancelInvite(inv.to);
+  });
   // activity → presence (friends see «в партии»)
   setInterval(() => svc?.activityChanged(), 10_000);
+  // my game started / ended: open cards switch between «Принять» and «я в партии»
+  let wasBusy = false;
+  setInterval(() => {
+    const b = inviteRooms.busy();
+    if (b === wasBusy || !svc) return;
+    wasBusy = b;
+    for (const inv of svc.invites.open()) toasts?.update(cardOf(inv));
+    updateDesktop();
+    changed();
+  }, 500);
   // site: answers from the system notification (service worker)
   navigator.serviceWorker?.addEventListener?.('message', (e: MessageEvent) => {
     const m = e.data as { type?: string; id?: string } | null;
@@ -198,7 +221,8 @@ export function inviteInfo(inv: { kind: 'game' | 'fischer'; color: 'w' | 'b' | '
   return { kind: inv.kind, color: inv.color, time: inv.time };
 }
 function cardOf(inv: InInvite): CardData {
-  const state = inv.state === 'accepting' || inv.state === 'accepted' ? 'accepting' : inv.state === 'expired' ? 'expired' : 'open';
+  // my own online game is live: «Принять» would throw it away — the card offers «я в партии» instead (BUG-058)
+  const state = inv.state === 'accepting' || inv.state === 'accepted' ? 'accepting' : inv.state === 'expired' ? 'expired' : inviteRooms.busy() ? 'busy' : 'open';
   return { id: inv.id, type: 'invite', fp: inv.from, name: friendName(inv.from), game: inviteInfo(inv), expiresAt: inv.expiresAt, ttl: inv.expiresAt - inv.receivedAt, state };
 }
 function cardActions(id: string) {
@@ -246,15 +270,38 @@ function onInviteChange(inv: InInvite) {
   changed();
 }
 
+/** other invitations into the same room that may still be answered */
+function othersFor(room: string, except: string): OutInvite[] {
+  const t = Date.now();
+  return [...(svc?.invites.out.values() ?? [])].filter((o) => o.room === room && o.id !== except && (o.state === 'waiting' || (o.state === 'expired' && t - o.expiresAt <= LATE_ANSWER_MS)));
+}
+/** nobody is coming into the room any more: drop it (only if nobody came) */
+function maybeDrop(inv: OutInvite) {
+  if (othersFor(inv.room, inv.id).length) return;
+  // another friend accepted this very room: it is the game now
+  if ([...(svc?.invites.out.values() ?? [])].some((o) => o.room === inv.room && o.state === 'accepted')) return;
+  hosted.delete(inv.room);
+  inviteRooms.drop(inv.room);
+}
+
 function onOutChange(inv: OutInvite) {
   if (inv.state === 'accepted') {
     sound('inviteAccepted');
+    // the seat is taken: other friends invited into the same room are told the invitation is off
+    hosted.delete(inv.room);
+    for (const o of othersFor(inv.room, inv.id)) if (o.state === 'waiting') void svc?.cancelInvite(o.to);
     // the room is ours and waits: show it (a coop room moves on to «Фишер» by itself when the friend arrives)
     if (inv.kind === 'game') setTimeout(() => go('online'), 600);
-  } else if (inv.state === 'declined' || inv.state === 'expired') {
+  } else if (inv.state === 'declined') {
     sound('inviteDeclined');
-    inviteRooms.drop(inv.room);
-  } else if (inv.state === 'cancelled') inviteRooms.drop(inv.room);
+    maybeDrop(inv);
+  } else if (inv.state === 'expired') {
+    sound('inviteDeclined');
+    // a «Принять» from the friend's last second may still be on its way (BUG-053): keep the room a little longer
+    setTimeout(() => {
+      if (inv.state === 'expired') maybeDrop(inv);
+    }, LATE_ANSWER_MS + 500);
+  } else if (inv.state === 'cancelled') maybeDrop(inv);
   changed();
 }
 
@@ -305,6 +352,12 @@ function updateDesktop() {
 async function acceptInvite(id: string) {
   const s = svc;
   if (!s) return;
+  // my own online game is live: a press on the card / strip never throws it away (BUG-058) — the friend is told
+  // «в партии» (the card said so before the press) and can invite again after the game
+  if (inviteRooms.busy()) {
+    await s.answerInvite(id, 'busy');
+    return;
+  }
   const inv = await s.answerInvite(id, 'accept');
   if (!inv) return;
   toasts?.update(cardOf(inv));
@@ -338,13 +391,38 @@ async function sendInvite(fp: string, o: { kind: 'game' | 'fischer'; color: 'w' 
   if (!s.connected()) return 'Нет связи с ретрансляторами — попробуйте позже';
   if (inviteRooms.busy()) return 'Сначала закончите текущую партию по сети';
   if (!s.canInvite(fp)) return null;
-  const room = await inviteRooms.host(o.kind, o.color, o.time as never);
-  if (!room) return 'Не удалось создать партию. Проверьте связь и попробуйте ещё раз';
-  // the friend plays the other colour
-  const theirs = o.color === 'w' ? 'b' : o.color === 'b' ? 'w' : 'random';
-  const inv = await s.invite(fp, { kind: o.kind, room, color: theirs, time: o.kind === 'fischer' ? 'none' : o.time });
+  const want = { kind: o.kind, color: o.color, time: o.kind === 'fischer' ? 'none' : o.time };
+  // one room at a time (BUG-057): another friend's invitation is still open → the same room, same settings
+  let room: string | null = null;
+  for (const [code, h] of hosted) {
+    if (!othersFor(code, '').length) {
+      hosted.delete(code);
+      continue;
+    }
+    if (h.kind !== want.kind || h.color !== want.color || h.time !== want.time) {
+      const first = [...s.invites.out.values()].find((x) => x.room === code && x.state === 'waiting');
+      const who = first ? friendName(first.to).split(' ')[0] : '';
+      return `Сначала дождитесь ответа${who ? ` от ${who}` : ''} или отмените то приглашение — пока ждёт одна партия`;
+    }
+    room = code;
+  }
+  let fresh = false;
+  if (!room) {
+    const r = await inviteRooms.host(o.kind, o.color, o.time as never);
+    if (r && typeof r === 'object') return r.error;
+    if (!r) return 'Не удалось создать партию. Проверьте связь и попробуйте ещё раз';
+    room = r;
+    fresh = true;
+    hosted.set(room, want);
+  }
+  // the friend plays the other colour; in «Вдвоём против Фишера» both are one team — the same colour (BUG-056)
+  const theirs = o.kind === 'fischer' ? o.color : o.color === 'w' ? 'b' : o.color === 'b' ? 'w' : 'random';
+  const inv = await s.invite(fp, { kind: o.kind, room, color: theirs, time: want.time });
   if (!inv) {
-    inviteRooms.drop(room);
+    if (fresh && !othersFor(room, '').length) {
+      hosted.delete(room);
+      inviteRooms.drop(room);
+    }
     return 'Не удалось отправить приглашение — попробуйте ещё раз';
   }
   return null;

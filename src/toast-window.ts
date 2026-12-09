@@ -48,9 +48,16 @@ function sync(list: CardData[], o: { bottom: boolean; theme: string | null }) {
   }
   report();
 }
+/**
+ * The window is sized to the cards: on Linux it is not click-through (BUG-060), so an empty transparent part would
+ * swallow clicks meant for what is below. `body.scrollHeight` never goes below the window height — measure the stack.
+ */
 function report() {
-  bridge?.height(Math.ceil(document.body.scrollHeight));
+  const cs = getComputedStyle(document.body);
+  const h = stack.getBoundingClientRect().height + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+  if (h > 0) bridge?.height(Math.ceil(h));
 }
+if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => report()).observe(stack);
 setInterval(() => {
   const now = Date.now();
   for (const c of cards.values()) c.tick(now);

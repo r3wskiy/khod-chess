@@ -211,23 +211,27 @@ app.on('second-instance', () => showMain());
 
 // ------------------------------------------------------------------ invitation toast window
 const TOAST_W = 392;
+/** `setIgnoreMouseEvents(…, { forward: true })` forwards mousemove only on macOS and Windows */
+const CLICK_THROUGH = process.platform === 'darwin' || process.platform === 'win32';
 const CARD_H = 156;
 let toastWin = null;
 let toastCards = [];
 let toastHeight = CARD_H;
+let toastCount = 0;
 
 function validCards(x) {
   if (!Array.isArray(x)) return [];
   const str = (v, n) => typeof v === 'string' && v.length <= n;
   return x
     .slice(0, 3)
-    .filter((c) => c && typeof c === 'object' && str(c.id, 40) && (c.type === 'invite' || c.type === 'request') && str(c.fp, 40) && str(c.name, 64) && ['open', 'accepting', 'expired'].includes(c.state))
+    .filter((c) => c && typeof c === 'object' && str(c.id, 40) && (c.type === 'invite' || c.type === 'request') && str(c.fp, 40) && str(c.name, 64) && ['open', 'accepting', 'expired', 'busy'].includes(c.state))
     .map((c) => ({
       id: c.id,
       type: c.type,
       fp: c.fp,
       name: c.name.slice(0, 24),
       state: c.state,
+      note: c.state === 'busy' && str(c.note, 160) ? c.note : undefined,
       expiresAt: Number(c.expiresAt) || 0,
       ttl: Number(c.ttl) || 120000,
       game: c.game && typeof c.game === 'object' ? { kind: c.game.kind === 'fischer' ? 'fischer' : 'game', time: str(c.game.time, 8) ? c.game.time : 'none', color: ['w', 'b', 'random'].includes(c.game.color) ? c.game.color : 'random' } : undefined,
@@ -237,7 +241,7 @@ function validCards(x) {
 function placeToast() {
   if (!toastWin || toastWin.isDestroyed()) return;
   const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
-  const h = Math.max(CARD_H, Math.min(toastHeight, CARD_H * 3 + 40));
+  const h = Math.max(60, Math.min(toastHeight, CARD_H * 3 + 40));
   const x = Math.round(wa.x + wa.width - TOAST_W - 8);
   // macOS: top right under the menu bar (like system notifications); Windows / Linux: bottom right over the taskbar
   const y = Math.round(process.platform === 'darwin' ? wa.y + 8 : wa.y + wa.height - h - 8);
@@ -275,8 +279,10 @@ function ensureToastWindow() {
   });
   toastWin.setAlwaysOnTop(true, 'pop-up-menu');
   toastWin.setVisibleOnAllWorkspaces(true);
-  // transparent parts pass clicks through; the page turns this off while the pointer is over a card
-  toastWin.setIgnoreMouseEvents(true, { forward: true });
+  // macOS / Windows: transparent parts pass clicks through; the page turns this off while the pointer is over a card
+  // (mousemove forwarding). Linux has no forwarding — a click-through window would never get the pointer back
+  // (BUG-060): there the window takes the mouse and is sized to the cards exactly (`khod:toast-height`).
+  if (CLICK_THROUGH) toastWin.setIgnoreMouseEvents(true, { forward: true });
   toastWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   toastWin.webContents.on('will-navigate', (e) => e.preventDefault());
   toastWin.on('closed', () => {
@@ -295,6 +301,7 @@ function sendToast() {
 function showToasts(cards) {
   toastCards = cards;
   if (!cards.length) {
+    toastCount = 0;
     if (toastWin && !toastWin.isDestroyed()) {
       sendToast();
       // let the card leave first
@@ -305,7 +312,9 @@ function showToasts(cards) {
     return;
   }
   const w = ensureToastWindow();
-  toastHeight = Math.max(toastHeight, CARD_H * cards.length);
+  // a new card: grow at once (the page reports the exact height of the cards right after)
+  if (cards.length > toastCount) toastHeight = Math.max(toastHeight, CARD_H * cards.length);
+  toastCount = cards.length;
   placeToast();
   sendToast();
   if (!w.isVisible()) w.showInactive();
@@ -416,11 +425,12 @@ ipcMain.on('khod:theme', (e, theme) => {
 ipcMain.on('khod:toast-act', (e, id, action) => {
   if (!fromToast(e) || typeof id !== 'string' || !toastCards.some((c) => c.id === id) || !['accept', 'later'].includes(action)) return;
   // «Принять»: the app window comes to the front and joins the room; «Позже» leaves the window alone
-  if (action === 'accept') showMain();
+  // (a «busy» card — my own online game is live — only answers «я в партии»: the window stays where it is)
+  if (action === 'accept' && toastCards.find((c) => c.id === id)?.state !== 'busy') showMain();
   if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('khod:toast-action', { id, action });
 });
 ipcMain.on('khod:toast-hover', (e, inside) => {
-  if (fromToast(e)) toastWin.setIgnoreMouseEvents(!inside, { forward: true });
+  if (fromToast(e) && CLICK_THROUGH) toastWin.setIgnoreMouseEvents(!inside, { forward: true });
 });
 ipcMain.on('khod:toast-height', (e, px) => {
   if (!fromToast(e)) return;

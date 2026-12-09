@@ -916,7 +916,7 @@ Round 6 («Стрим») stays reverted (c74b684). Design: `design/DESIGN.md` «
   `<sha(fp)>/e/<pair tag>` (events: `ping`, `inv`, `inv-x`, `inv-a`; never retained). Pair tag = hash of both
   fingerprints, so an observer cannot tell who writes to whom.
 - Envelope: ECIES (ephemeral ECDH + recipient's ECDH → HKDF → AES-256-GCM, AAD = topic), inside `{s: ECDSA pub,
-  d: ECDH pub, b: body, g: signature over "khod-friends/1|<topic>|<b>"}`; the receiver checks the signature, recomputes
+  d: ECDH pub, b: body, g: signature over "khod-friends/2|<topic>|<d>|<b>"}` (`/2` since 1.4.1, BUG-049); the receiver checks the signature, recomputes
   the pair tag from the verified key and `body.to`. Payload cap 6000 chars, body cap 3000.
 
 ### FriendsService (`friends.ts`)
@@ -1002,3 +1002,34 @@ Round 6 («Стрим») stays reverted (c74b684). Design: `design/DESIGN.md` «
   `out/`). `tester-r3-web` expects the main CSS to be `assets/index-*.css` → the Vite input key is `index`.
 - Limits: the site receives invitations only while a tab is open (no push server — said on the screen); public
   brokers are blocked in this sandbox, so only local brokers were tested.
+
+## Round 7 fixes (tester BUG-048…060, desktop 1.4.1)
+
+- **BUG-060** Linux toast window: no click-through on Linux (`CLICK_THROUGH` = macOS / Windows only — `forward`
+  mousemove does not exist on X11); the window is sized to the cards (the page measures `.invites` + body padding,
+  `ResizeObserver`; `body.scrollHeight` never went below the window height), bottom-anchored.
+- **BUG-049** signature covers the sender's ECDH key: `khod-friends/2|<topic>|<d>|<b>` (incompatible with 1.4.0).
+- **BUG-057** one shared room for waiting invitations (`social.ts` `hosted`): a second invitation with the same
+  settings goes into the same room, the first to accept plays, the others get `inv-x`; different settings → refusal
+  text. A hand-made waiting room is never replaced (`hostForInvite` → `{ error }`). `OnlineView.leaveRoom()` /
+  `cancelCoop()` → `inviteRooms.onGone(code)` → waiting invitations into that room are cancelled.
+- **BUG-058** my own live online game → invitation cards are in the «busy» state (`CardData.state = 'busy'`, «Я в
+  партии» + «Позже»; friends strip «Я в партии»); a press answers `inv-a {a: 'decline', why: 'busy'}` (sender:
+  «… сейчас в партии — пригласите после неё»), the game is never left. A 0.5 s poll flips the cards back to «Принять»
+  when the game ends. Chosen over a two-step «Выйти и принять»: a pending confirmation would keep the sender waiting
+  2 min with «Пригласить» disabled.
+- **BUG-050** strangers beyond the request cap cost no replay counter; `save()` prunes `lastN` to known keys.
+- **BUG-051** separate per-second budgets for the code inbox and the mailbox; malformed tags / prefixes dropped first.
+- **BUG-052 / 054** per-instance tab id in pings and invitations; receiver presence is `fp → tab → state`; an
+  «offline» from the inviting tab (or the friend's last tab) cancels its invitations.
+- **BUG-053** late «accept» counts up to `LATE_ANSWER_MS` = 10 s after the sender's expiry; the expired room is
+  dropped only after that.
+- **BUG-048 / 055** `safeDecode()` (design/social.ts) in `parseFriendCode` and `main.ts` `friendFromHash()`
+  (also wrapped in try/catch).
+- **BUG-056** «Вдвоём против Фишера»: the friend gets the team colour unchanged.
+- **BUG-059** no storage → «Ваш код друга» warns that the code and the friends will not survive a reload.
+- `tests/friends.test.ts` sender state machine updated for the grace period; `unb64url` returns
+  `Uint8Array<ArrayBuffer>` (tsc over the tester's test).
+- Verified: `tsc` clean, vitest 415/415 (tester's `friends-tester.test.ts` 16/16), `build`, `build:web`, `build:e2e`,
+  `dist:linux` → `Khod-1.4.1-linux-x86_64.AppImage`; all 23 e2e suites pass (Electron ones under `xvfb-run -a`;
+  tester-r3-electron with the 1.4.1 AppImage — give `APPIMAGE_FILE` as an absolute path).
