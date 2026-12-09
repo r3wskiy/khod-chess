@@ -7,7 +7,7 @@ import { GameHistory } from './core/history.ts';
 import { createStore, readJson, writeJson } from './core/storage.ts';
 import { Trainer } from './core/trainer.ts';
 
-export type ScreenId = 'menu' | 'bots' | 'online' | 'play' | 'review' | 'train' | 'progress' | 'fischer';
+export type ScreenId = 'menu' | 'bots' | 'online' | 'play' | 'review' | 'train' | 'progress' | 'fischer' | 'friends';
 export type BoardTheme = 'malachite' | 'graphite' | 'birch';
 export type ThemePref = 'auto' | 'light' | 'dark';
 
@@ -192,6 +192,8 @@ export interface PlayRequest {
 export interface OnlineRequest {
   /** rejoin a saved game by code */
   resume?: string;
+  /** join a room by code (an accepted invitation): ordinary or «Фишер» room, told by the code */
+  join?: string;
   /** preselect a lobby mode card («Вдвоём против Фишера» / «Вдвоём за одним устройством») */
   mode?: 'duel' | 'fischer' | 'local';
 }
@@ -209,7 +211,11 @@ export interface FischerRequest {
   localResume?: boolean;
 }
 
-export type NavParams = { play?: PlayRequest; review?: ReviewRequest; online?: OnlineRequest; fischer?: FischerRequest };
+/** «Друзья»: a friend's link was opened (#friend=KHOD-…) */
+export interface FriendsRequest {
+  add?: string;
+}
+export type NavParams = { play?: PlayRequest; review?: ReviewRequest; online?: OnlineRequest; fischer?: FischerRequest; friends?: FriendsRequest };
 let navigator_: (id: ScreenId, params?: NavParams) => void = () => {};
 export function setNavigator(fn: typeof navigator_) {
   navigator_ = fn;

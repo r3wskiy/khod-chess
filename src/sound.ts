@@ -4,6 +4,7 @@
  * so the browser never logs an autoplay warning. Before the first gesture sounds are skipped.
  */
 import { playSound, type SoundName } from '../design/sounds.ts';
+import { playSocial, type SocialSoundName } from '../design/social-sounds.ts';
 import { onSettings, settings } from './app.ts';
 import type { Board, BoardMoveEvent } from './board.ts';
 
@@ -12,7 +13,7 @@ export type { SoundName };
 let ctx: AudioContext | null = null;
 let master: GainNode | null = null;
 
-type Hook = (name: SoundName) => void;
+type Hook = (name: SoundName | SocialSoundName) => void;
 /** test hook: window.__khodSound = (name) => … is called for every sound actually played */
 const hook = () => (globalThis as { __khodSound?: Hook }).__khodSound;
 
@@ -45,6 +46,18 @@ export function sfx(name: SoundName, delayMs = 0) {
   if (!ctx || !master || ctx.state === 'closed') return;
   try {
     playSound(ctx, name, master);
+    hook()?.(name);
+  } catch {
+    /* audio must never break the app */
+  }
+}
+
+/** Friends & invitations (round 7): same master volume and «Звуки» switch. */
+export function sfxSocial(name: SocialSoundName) {
+  if (!settings.sound || settings.volume <= 0) return;
+  if (!ctx || !master || ctx.state === 'closed') return;
+  try {
+    playSocial(ctx, name, master);
     hook()?.(name);
   } catch {
     /* audio must never break the app */

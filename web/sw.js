@@ -107,3 +107,32 @@ self.addEventListener('fetch', (event) => {
     })(),
   );
 });
+
+// ---------------------------------------------------------------- invitations from friends (round 7)
+// The page shows a notification only while its tab is hidden (src/social.ts). «Принять» or a click on the
+// notification focuses (or opens) the app and tells the page to accept; «Отклонить» tells it without focusing.
+// The page itself holds the invitation (there is no push server): a closed tab cannot answer.
+async function onInviteNotification(notification, action) {
+  notification.close();
+  const id = notification.data && typeof notification.data.inviteId === 'string' ? notification.data.inviteId : null;
+  const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const scope = self.registration.scope;
+  const tab = all.find((c) => c.url.startsWith(scope)) || null;
+  if (action === 'decline') {
+    if (tab && id) tab.postMessage({ type: 'invite-decline', id });
+    return;
+  }
+  if (tab) {
+    await tab.focus().catch(() => {});
+    if (id) tab.postMessage({ type: 'invite-accept', id });
+  } else await self.clients.openWindow(scope).catch(() => {});
+}
+self.addEventListener('notificationclick', (event) => {
+  event.waitUntil(onInviteNotification(event.notification, event.action));
+});
+// test hook (e2e): simulate a click on the notification with this tag
+self.__khodNotificationClick = async (tag, action) => {
+  const list = await self.registration.getNotifications({ tag });
+  for (const n of list) await onInviteNotification(n, action);
+  return list.length;
+};

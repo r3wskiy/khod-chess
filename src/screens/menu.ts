@@ -1,4 +1,5 @@
 /** «Меню» — the start screen: continue card, six tiles, install button. */
+import { friendsMenuStrip } from './friends.ts';
 import { Chess } from 'chess.js';
 import { BOTS } from '../../design/bots.ts';
 import { go, history, openSettings, store, tcLabel, trainer, type Screen } from '../app.ts';
@@ -255,6 +256,7 @@ export function createMenuScreen(): Screen {
     cont,
     bossCard,
     tiles,
+    friendsMenuStrip(),
     foot,
   );
 

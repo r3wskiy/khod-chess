@@ -1,0 +1,63 @@
+/* Round 7 — app-side additions to design/social.css (things the preview drew inline or did not need). */
+.screen-friends .friends { margin-top: var(--s2); }
+.fr-col { display: flex; flex-direction: column; gap: var(--s3); min-width: 0; }
+.sico { display: contents; }
+.fr-row { position: relative; }
+.pop-anchor { position: absolute; right: var(--s4); top: calc(100% - 6px); z-index: 30; }
+.sheet-back { position: fixed; inset: 0; background: rgba(8, 12, 10, .42); z-index: 900; display: flex; align-items: flex-end; }
+.fr-strip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--offline); flex: none; margin: 0 4px 0 5px; }
+.fr-strip.err { background: color-mix(in oklab, var(--danger) 12%, var(--surface-2)); color: var(--text); }
+.fr-strip.fr-in .btn-primary { min-height: 32px; }
+.fr-strip .ring-wrap { display: inline-flex; }
+.fr-pending-av { display: block; }
+.fr-dash { display: grid; place-items: center; width: 100%; height: 100%; border-radius: 50%; border: 2px dashed var(--line); color: var(--text-3); box-sizing: border-box; }
+.fr-pending .fr-name b { font-family: var(--font-mono); letter-spacing: .04em; }
+.fr-menu { grid-column: 2 / -1; justify-self: end; display: flex; align-items: center; gap: var(--s3); margin-top: var(--s2); padding: 6px 6px 6px var(--s3); border-radius: var(--r-md);
+  background: var(--toast-bg); border: var(--hairline) solid var(--toast-line); box-shadow: var(--toast-shadow); animation: khod-pop-in 160ms var(--ease-out); }
+.fr-menu p { margin: 0; font-size: 13px; color: var(--text-2); max-width: 32ch; order: -1; }
+.fr-menu button { min-height: 34px; white-space: nowrap; }
+.fr-menu button.armed { background: color-mix(in oklab, var(--danger) 14%, transparent); }
+button.linkish { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.fr-name-edit { display: flex; gap: var(--s2); flex: 1; min-width: 0; }
+.fr-name-edit input { flex: 1; min-width: 0; }
+.fr-add-err { margin: 0; color: var(--danger); font-size: var(--fs-sm); }
+.fr-add-ok { margin: 0; color: var(--accent); font-size: var(--fs-sm); font-weight: 500; }
+.fr-conn { margin: 0; padding: 0 var(--s5) var(--s3); font-size: var(--fs-sm); color: var(--text-2); }
+.fr-tog { align-items: flex-start; }
+.fr-tog small { display: block; font-size: 13px; color: var(--text-2); margin-top: 2px; }
+.fr-set > button { align-self: stretch; justify-content: center; gap: var(--s2); }
+.fr-set > button svg { width: 18px; height: 18px; }
+.fr-copylink.copied, .fr-copycode.copied { filter: saturate(1.1); }
+.fr-linkcard .fav { --s: 44px; }
+.fr-linkcard b.mono { font-family: var(--font-mono); letter-spacing: .04em; }
+.fr-artifact { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s3); padding: var(--s6) var(--s5); max-width: 640px; }
+.fr-artifact .fr-art-ic { color: var(--text-3); }
+.fr-artifact .fr-art-ic svg { width: 40px; height: 40px; }
+.fr-artifact h2 { font-size: var(--fs-lg); margin: 0; }
+.fr-artifact p { margin: 0; color: var(--text-2); max-width: 56ch; }
+.fr-artifact .row { display: flex; gap: var(--s2); flex-wrap: wrap; }
+.fr-artifact a.btn { text-decoration: none; gap: var(--s2); }
+.tb-friends svg { width: 20px; height: 20px; }
+.tb-friends[aria-current='page'] { color: var(--accent); }
+.fr-strip-menu:hover { background: color-mix(in oklab, var(--surface-2) 60%, var(--surface)); }
+.fr-strip-menu:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.invite .iv-acts button[aria-disabled='true'] { pointer-events: none; }
+@media (max-width: 699px) {
+  .pop-anchor { position: static; }
+  .fr-menu { grid-column: 1 / -1; justify-self: stretch; flex-wrap: wrap; }
+  .fr-strip.fr-in { flex-wrap: wrap; }
+}
+/* the app's global .ghost (drag ghost on the board) and p / h3 margins differ from the preview's base */
+.fr-empty .pair .fr-ghost { width: 48px; height: 48px; border-radius: 50%; border: 2px dashed var(--line); margin-left: -12px; background: var(--surface); display: grid; place-items: center; color: var(--text-3); font: 500 22px/1 var(--font-ui); box-sizing: border-box; }
+.fr-empty h3, .fr-empty p, .fr-set h3, .fr-set p, .mycode p, .fr-req p, .composer p, .fr-artifact h2 { margin: 0; }
+.composer .seg > button { white-space: nowrap; flex: 1 1 auto; }
+.fr-empty { gap: var(--s3); }
+/* the Electron toast window is narrow (392 px) but is not a phone: keep the desktop card */
+@media (max-width: 699px) {
+  .invite-window .iv-acts button { flex: none; min-height: 34px; }
+  .invite-window .invite { animation-name: khod-toast-in-win; }
+  .invite-window .invites > .invite ~ .invite { display: grid; }
+}
+/* splash hand-off: no fill after the end — a leftover identity transform on #app would become the containing block
+   of the fixed phone tab bar / toast stack */
+.app-enter--go { animation-fill-mode: backwards; }

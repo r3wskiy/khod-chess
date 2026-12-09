@@ -1,6 +1,6 @@
 /** «Игра по сети» — lobby (create / join by code), waiting state, online game view. */
 import { Chess } from 'chess.js';
-import { engineState, go, history, settings, store, tcLabel, timeSpec, updateSettings, type NavParams, type Screen } from '../app.ts';
+import { engineState, go, history, settings, store, tcLabel, timeSpec, updateSettings, type NavParams, type Screen, type TimeId } from '../app.ts';
 import { castlingRookSquare, kingSquare } from '../board.ts';
 import { REASON_LABELS } from '../core/game.ts';
 import { pgnTagValue } from '../core/notation.ts';
@@ -1125,6 +1125,44 @@ class OnlineView {
   isGame() {
     return this.mode === 'game';
   }
+
+  // ------------------------------------------------------------ friends' invitations (round 7)
+
+  /** a live game with an opponent (not over): inviting someone would end it */
+  busy(): boolean {
+    const st = this.g ? this.g.getState() : null;
+    if (st && st.status !== 'left' && !st.result && st.role !== 'spectator' && (st.opponentPresent || st.moves.length > 0)) return true;
+    const cs = this.coop ? this.coop.getState() : null;
+    return !!cs && cs.status !== 'left' && !cs.result && cs.partnerPresent;
+  }
+  /** player activity for friends' presence */
+  activity(): { moves: number } | null {
+    const st = this.g ? this.g.getState() : null;
+    if (st && this.mode === 'game' && !st.result && st.status !== 'left' && st.role !== 'spectator') return { moves: Math.floor(st.moves.length / 2) + 1 };
+    return null;
+  }
+  /** create a room for an invitation (in the background: the lobby shows «ждём соперника»); its code, or null */
+  async hostForInvite(kind: 'game' | 'fischer', color: Color | 'random', time: TimeId): Promise<string | null> {
+    await this.init();
+    if (!this.transport) return null;
+    if (kind === 'fischer') {
+      this.coopColor = color;
+      this.setLobbyMode('fischer');
+      await this.createCoop();
+      return this.coopSt?.code ?? null;
+    }
+    if (this.mode === 'game') this.leaveGame();
+    this.setLobbyMode('duel');
+    this.pendingColor = color;
+    this.pendingTime = time;
+    await this.create();
+    return this.g ? (this.st?.code ?? null) : null;
+  }
+  /** the invitation was cancelled / declined / expired: drop the room if nobody came */
+  dropInvitedRoom(code: string) {
+    if (this.coop && this.coopSt?.code === code && !this.coopSt.partnerPresent && !this.coopSt.moves.length) this.cancelCoop(true);
+    else if (this.g && this.st?.code === code && !this.st.opponentPresent && !this.st.moves.length && this.mode !== 'game') this.leaveGame(true);
+  }
 }
 
 // ---------------------------------------------------------------- screen
@@ -1134,6 +1172,14 @@ let mainView: OnlineView | null = null;
 export function activeOnlineSummary() {
   return mainView?.summary() ?? null;
 }
+
+/** friends' invitations: the online screen owns the rooms (one OnlineView for the whole app) */
+export const inviteRooms = {
+  busy: () => mainView?.busy() ?? false,
+  activity: () => mainView?.activity() ?? null,
+  host: (kind: 'game' | 'fischer', color: Color | 'random', time: TimeId) => mainView?.hostForInvite(kind, color, time) ?? Promise.resolve(null),
+  drop: (code: string) => mainView?.dropInvitedRoom(code),
+};
 
 export function createOnlineScreen(): Screen {
   let tabsMode = false;
@@ -1193,6 +1239,8 @@ export function createOnlineScreen(): Screen {
       void main.init().then(() => {
         const code = params?.online?.resume;
         if (code) void main.join(code, 'game');
+        const inv = params?.online?.join;
+        if (inv) void main.join(inv);
       });
     },
     onKey(e) {

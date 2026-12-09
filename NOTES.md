@@ -876,3 +876,129 @@ Exported for coop.ts (behaviour unchanged): `matchSeat` / `bindSeat` / `validSea
   tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron (AppImage 1.2.0) under `xvfb-run -a`;
   boss-tester passes.
 
+
+## Round 7 — launch animation, friends, invitations, notifications (desktop 1.4.0)
+
+Round 6 («Стрим») stays reverted (c74b684). Design: `design/DESIGN.md` «Раунд 7», `design/splash.ts`, `social.ts`,
+`social.css`, `social-sounds.ts` (used as is; app-side additions in `src/social.css`).
+
+| file | purpose |
+|---|---|
+| `src/core/friend-crypto.ts` | persistent identity (ECDSA + ECDH P-256), friend codes, topics, sealed envelopes |
+| `src/core/invites.ts` | `InviteBook`: invitation state machine (pure, injectable clock) |
+| `src/core/friends.ts` | `FriendsService`: mailbox on the relay brokers — requests, friendship, presence, invitations |
+| `src/social.ts` | app glue: service start (standalone only), toasts, sounds, SW notifications, Electron bridge, room hosting |
+| `src/screens/friends.ts` | «Друзья» screen (+ composer, menu strip `friendsMenuStrip()`) |
+| `src/ui/invite-card.ts`, `src/ui/toasts.ts` | toast card (page + Electron window) and the in-page stack |
+| `toast.html`, `src/toast-window.ts` | Electron toast window page (second Vite entry in `--mode web`) |
+| `desktop/toast-preload.cjs`, `desktop/build/tray/*` | toast window preload; tray PNGs (`node scripts/make-icons.mjs`) |
+
+### Launch animation
+- `vite.config.ts` plugin `khod-splash` (all builds): `splashHTML()` right after `<body>` of index.html (first frame,
+  no JS). Web/desktop also get `theme-boot.js` (= `THEME_BOOT_SCRIPT`, a classic blocking script — Electron's CSP
+  forbids inline scripts; the artifact build has none and follows the OS theme).
+- `main.ts`: `splashSafety()` first, `splashReady()` after the first screen. The rising shell is `.stage` (not
+  `#app`: the phone tab bar is `position: fixed` inside the header and a transformed ancestor would carry it); the
+  class is removed on `animationend` and `.app-enter--go` has `animation-fill-mode: backwards` (an identity
+  `matrix()` left by `both` broke every fixed bar on phones — caught by `visual.mjs`).
+- Electron: `backgroundColor` = `--bg` of the effective theme (`prefs.theme` sent by the page via
+  `khodDesktop.setTheme`, else `nativeTheme`), `show: false` + `ready-to-show` as before.
+
+### Identity, codes, topics, envelopes (`friend-crypto.ts`)
+- One ECDSA P-256 key (same algorithm / SPKI / `fingerprint()` as the room identity) + one ECDH P-256 key per
+  profile, JWK in `khod:friends.id.v1` (created on first use; two tabs racing → the stored one wins). **Deviation**:
+  the room identity of online play stays per page load — two tabs of one profile must remain two seats.
+- Code `KHOD-XXXX-XXXX` = `friendCodeFromFingerprint(fp)` (40 bits); link `<page>#friend=KHOD-…` (`main.ts` opens
+  «Друзья» with «Отправить запрос в друзья KHOD-…?» and clears the hash). The link carries only the code: the request
+  is published into the code's inbox, so no key lookup is needed.
+- Topics (`khod/f1/…`, all opaque): request inbox `<PBKDF2(code)>/r/<sha(sender fp)>` (retained, AES-GCM key from
+  the same KDF, 100 000 iterations); mailbox `<sha(fp)>/s/<pair tag>` (retained friendship state: `acc`, `rm`) and
+  `<sha(fp)>/e/<pair tag>` (events: `ping`, `inv`, `inv-x`, `inv-a`; never retained). Pair tag = hash of both
+  fingerprints, so an observer cannot tell who writes to whom.
+- Envelope: ECIES (ephemeral ECDH + recipient's ECDH → HKDF → AES-256-GCM, AAD = topic), inside `{s: ECDSA pub,
+  d: ECDH pub, b: body, g: signature over "khod-friends/1|<topic>|<b>"}`; the receiver checks the signature, recomputes
+  the pair tag from the verified key and `body.to`. Payload cap 6000 chars, body cap 3000.
+
+### FriendsService (`friends.ts`)
+- Brokers = `relayBrokers()` (same list / `VITE_RELAY_BROKERS` as the relay); connects to all, publishes on every
+  connected one, retained messages re-published on every (re)connect.
+- Add: request (retained, re-sent at every start until answered) → accept = retained `acc` sealed for the requester +
+  clear of the request; the requester accepts an `acc` only for a code it asked for; the accepter clears its `acc` when
+  the first event from the new friend arrives. Mutual requests become friends at once. Decline = silent, ignored 24 h.
+  Revoke = signed `unreq` + clear. Remove = local removal + **block** (everything from that key ignored until we add
+  it again by code) + retained `rm` → the friend drops us too.
+- Replay / dedup: events — id seen (persisted, 10 min) and `|now − ts| ≤ 5 min`; retained state & requests — counter
+  `n` per sender (persisted). Limits: 100 messages/s before decryption, 40 events/min and 6 invitations/min per friend,
+  ≤ 20 pending requests, ≤ 200 friends, names cleaned (controls / bidi) and ≤ 24 chars.
+- Only friends' events are processed (a valid envelope from a stranger is dropped; strangers can only send `acc` for
+  our own request).
+- Presence: `ping {st: online|ingame, mv, name, want}` to every friend at the first broker connection (`want` → the
+  friend answers at once, ≤ 1 per 5 s), on activity / name change (debounced 0.8 s) and every 30 s; offline after
+  75 s; on `pagehide` / `stop()` a pre-sealed «offline» ping goes out synchronously (sealing is async).
+  Activity (`social.ts`): online game in progress (move number) / «Фишер» / bot game → «в партии».
+- Tabs: `storage` events reload the lists; a `BroadcastChannel('khod-friends')` closes an invitation answered in
+  another tab (`InviteBook.settled`).
+
+### Invitations
+- `InviteBook`: sender `waiting → accepted | declined | expired | cancelled` (one per friend; «Пригласить» disabled
+  while waiting); receiver `pending → later → accepting → accepted`, `declined`, `expired`, `cancelled`, `replaced`
+  (a newer one from the same friend). TTL 2 min counted on the receiver's clock (`exp − ts` capped).
+- Send (`social.sendInvite`): the online screen creates a normal room in the background
+  (`inviteRooms.host` → `OnlineView.hostForInvite`: `OnlineGame` / `CoopGame` «Вдвоём против Фишера» with the chosen
+  colour / time control), then `inv {iid, kind, room, color (the receiver's), time, exp}`. Refused while my own online
+  game is live. Accepted → «Аня принимает приглашение…» + `go('online')` (a coop room hands over to «Фишер» by
+  itself); declined / expired / cancelled → the room is dropped (`dropInvitedRoom`: only if nobody came).
+- Accept → `go('online', {online: {join: room}})` (`OnlineRequest.join`: the code tells ordinary vs coop).
+- Composer remembers its last choice in `khod:friends.composer.v1`; header reads «Пригласить: Лена» (names are not
+  declined — deviation from «Пригласить Лену»).
+
+### Notifications
+- Page: `ToastStack` (`.invites` region + one `aria-live=assertive` text `TOAST_COPY.sr`, newest first, 3 cards /
+  phone 1, «Ещё N приглашений» → «Друзья»), never takes focus; F6 → «Принять» of the newest card; Esc on a card =
+  «Позже». Expired card stays 1.5 s. Friend requests also get a toast (variant «Запрос в друзья») unless «Друзья» is
+  open. Sounds via `sfxSocial()` (same master volume / switch); no `inviteReceived` during my own live online game.
+- Site, tab hidden + permission: `registration.showNotification(webNotification(...))` with `accept` / `decline`
+  actions (`bodyNoActions` when `Notification.maxActions < 2`), closed on expiry / answer. `web/sw.js`
+  `notificationclick` → `clients.matchAll` → focus + `postMessage({type: 'invite-accept'})` (decline: no focus);
+  no tab → `openWindow(scope)`. Test hook `self.__khodNotificationClick(tag, action)`. Permission is asked only by
+  the «Разрешить уведомления» button.
+- Electron (`desktop/main.cjs`, `preload.cjs`): when the main window is not visible+focused (`windowFocused()` =
+  sync IPC; `document.hasFocus()` / visibility are useless there — Playwright emulates focus, `backgroundThrottling:
+  false` keeps `visibilityState` visible) the page sends the cards via `showToasts(cards)`; main creates one
+  frameless, transparent, `focusable: false`, always-on-top (`pop-up-menu`), skip-taskbar window 392 × 156·n, shown
+  with `showInactive()`, bottom-right of the work area (macOS top-right), clicks pass through outside the cards
+  (`setIgnoreMouseEvents` toggled by hover). Buttons → `khod:toast-act` (validated: known card id) → «Принять» =
+  `show()/restore()/focus()` of the main window + `khod:toast-action` to the page. Cards are validated in main.
+- Tray (`build/tray/*.png`, template images on macOS, malachite dot when an invitation waits): Открыть «Ход» ·
+  Друзья (N в сети) · Приглашения · N · ☑ Получать приглашения в фоне · ☐ Не беспокоить 1 час · Выйти. With
+  background on, closing the window hides it (first time: a system notification «Ход» работает в трее»); the page
+  keeps running (`backgroundThrottling: false`, `autoplayPolicy: 'no-user-gesture-required'` for the sound).
+  Prefs in `userData/prefs.json` (`background`, `inviteSound`, `dndUntil`, `theme`). Single-instance → show main.
+  IPC handlers accept messages only from our own windows (`e.sender`). Dev-only env `KHOD_USER_DATA` (tests).
+- Artifact build: no service, «Друзья» shows the explanation panel with «Открыть сайт» / «Скачать приложение»
+  (bundle has no MQTT / friends code — checked by grep).
+
+### Tests (round 7)
+- `tests/friends.test.ts` (20): codes (format, lenient parse, link), identity persistence, envelope (open, wrong
+  recipient, moved topic, tamper, forged signer, junk, oversize), code inbox, invite state machine (sender/receiver,
+  dedupe, expiry, replacement, cancel, validation), mailbox over `MockMqttNet` (request → accept → presence → retained
+  cleanup; brokers see no names; offline friend gets the retained request; mutual add; 3-broker dedup; raw replay;
+  invite accept/decline/cancel; expiry with fake clocks; stale timestamps; non-friend invite / unsolicited accept /
+  re-addressed message rejected; remove → block → re-add; decline 24 h; revoke; restart with one broker down; rate
+  limit).
+- `tests/e2e/friends.mjs` (57 checks, local aedes brokers): f1 splash, code, link → request → badge → accept,
+  presence, sealed broker traffic, name change propagates, menu strip; f2 invite 5+3 → strip → toast (region, live
+  text, F6, sound) → accept → same game, colours; f3 «Позже», decline from the row, declined strip goes after 6 s,
+  cancel; f4 expiry (page clocks fast-forwarded); f5 hidden tab → SW notification (title/body/actions/tag) → «Принять»
+  in the SW → both in the game, notification closed; f6 «Фишер» invite → both on the Фишер screen, remove on both
+  sides; f7 phone/dark screenshots, bottom sheet, Esc, reduced motion.
+- `tests/e2e/friends-electron.mjs` (21, `xvfb-run -a`): window background, splash, preload API surface, befriend a
+  browser, close → hidden in the tray, invitation → toast window (on top, not focusable, not focused, corner,
+  transparent) → «Принять» → main window visible + focused, same game, toast hides; background pref saved.
+- Screenshots: `/mnt/project-files/chess/screenshots/friends/`.
+- Verified: tsc clean; vitest 399/399 (22 files); builds dist / dist-web / dist-web-local / dist-web-relay /
+  AppImage 1.4.0; all e2e suites pass (Electron ones under `xvfb-run -a`; tester-r3-electron with
+  `APPIMAGE_FILE=desktop/out/Khod-1.4.0-linux-x86_64.AppImage` — without it the script picks the oldest AppImage in
+  `out/`). `tester-r3-web` expects the main CSS to be `assets/index-*.css` → the Vite input key is `index`.
+- Limits: the site receives invitations only while a tab is open (no push server — said on the screen); public
+  brokers are blocked in this sandbox, so only local brokers were tested.

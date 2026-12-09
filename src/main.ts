@@ -1,5 +1,8 @@
+import { splashReady, splashSafety } from '../design/splash.ts';
 import '../design/tokens.css';
 import './styles.css';
+import '../design/social.css';
+import './social.css';
 import {
   applyAppearance,
   BOARD_THEMES,
@@ -20,6 +23,9 @@ import { initPwa } from './pwa.ts';
 import { STANDALONE } from './target.ts';
 import { createBotsScreen } from './screens/bots.ts';
 import { createFischerScreen } from './screens/fischer.ts';
+import { createFriendsScreen } from './screens/friends.ts';
+import { desktopBridge, initSocial, social, socialActivityChanged } from './social.ts';
+import { socialIcon } from '../design/social.ts';
 import { createMenuScreen } from './screens/menu.ts';
 import { createOnlineScreen } from './screens/online.ts';
 import { createPlayScreen } from './screens/play.ts';
@@ -30,6 +36,7 @@ import { createTrainScreen } from './screens/train.ts';
 import { segmented, toggle } from './ui/boardview.ts';
 import { clear, h, icon, isTypingTarget } from './ui/dom.ts';
 
+splashSafety();
 applyAppearance();
 initSound();
 
@@ -50,6 +57,7 @@ const screens: Record<ScreenId, Screen> = {
   train: createTrainScreen(),
   progress: createProgressScreen(),
   fischer: createFischerScreen(),
+  friends: createFriendsScreen(),
 };
 
 // ---------------------------------------------------------------- dialogs
@@ -173,13 +181,34 @@ const tabLinks = TABS.map((t) =>
   h('button.tab', { type: 'button', 'data-tab': t.id, onclick: () => show(t.id) }, h('span.tab-ic', { 'aria-hidden': 'true' }, icon(t.id)), h('span.tab-l', { text: t.label })),
 );
 const nav = h('nav.tabs', { 'aria-label': 'Разделы' }, ...tabLinks);
-const top = h('header.top', null, logo, nav, h('span.sp'), soundBtn, themeBtn, gearBtn);
+// «Друзья» (round 7): between the title and the sound; badge = friend requests + unanswered invitations
+const friendsBtn = h('button.btn-ghost.btn-icon.tb-friends', { type: 'button', title: 'Друзья', onclick: () => show('friends') });
+friendsBtn.innerHTML = socialIcon('friends');
+const friendsBadge = h('span.tb-badge', { hidden: true, 'aria-hidden': 'true' });
+friendsBtn.append(friendsBadge);
+function renderFriendsBtn() {
+  const n = social.badge();
+  friendsBadge.hidden = n === 0;
+  friendsBadge.textContent = n > 9 ? '9+' : String(n);
+  friendsBtn.setAttribute('aria-label', n ? `Друзья, новых: ${n}` : 'Друзья');
+}
+social.onChange(renderFriendsBtn);
+renderFriendsBtn();
+const top = h('header.top', null, logo, nav, h('span.sp'), friendsBtn, soundBtn, themeBtn, gearBtn);
 const stage = h('div.stage');
 for (const s of Object.values(screens)) {
   s.el.hidden = true;
   stage.append(s.el);
 }
-document.querySelector('#app')!.append(top, stage);
+const appRoot = document.querySelector('#app')!;
+// launch animation: the screen content rises as the splash leaves (not the root: the phone tab bar is fixed inside
+// the header, and a transformed ancestor would carry it along). No transform may stay behind afterwards.
+stage.classList.add('app-enter');
+stage.addEventListener('animationend', (e) => {
+  if ((e as AnimationEvent).animationName === 'khod-app-enter') stage.classList.remove('app-enter', 'app-enter--go');
+});
+setTimeout(() => stage.classList.remove('app-enter', 'app-enter--go'), 3500);
+appRoot.append(top, stage);
 
 let current: ScreenId | null = null;
 function show(id: ScreenId, params?: NavParams) {
@@ -190,6 +219,8 @@ function show(id: ScreenId, params?: NavParams) {
   current = id;
   screens[id].el.hidden = false;
   const tabId = id === 'bots' || id === 'online' ? 'menu' : id === 'fischer' ? 'play' : id;
+  if (id === 'friends') friendsBtn.setAttribute('aria-current', 'page');
+  else friendsBtn.removeAttribute('aria-current');
   for (const a of tabLinks) {
     if (a.dataset.tab === tabId) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
@@ -197,6 +228,7 @@ function show(id: ScreenId, params?: NavParams) {
   document.documentElement.dataset.screen = id;
   screens[id].show(params);
   window.scrollTo(0, 0);
+  socialActivityChanged();
 }
 setNavigator(show);
 
@@ -206,15 +238,30 @@ document.addEventListener('keydown', (e) => {
   if (current && screens[current].onKey?.(e)) e.preventDefault();
 });
 
+const syncDesktopTheme = () => desktopBridge()?.setTheme?.(settings.theme);
+syncDesktopTheme();
 onSettings(() => {
   applyAppearance();
   renderSoundBtn();
+  syncDesktopTheme();
+  socialActivityChanged(); // the name may have changed
 });
 window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => applyAppearance());
 
 // The app always opens on the menu (DESIGN round 2); an unfinished game is offered there.
 store.remove('ui.tab');
-show('menu');
+initSocial();
+/** a friend's link: …/#friend=KHOD-7F3K-Q9ZD → «Друзья» with «Отправить запрос?» */
+function friendFromHash(): boolean {
+  const m = /#friend=([^&\s]+)/.exec(location.hash);
+  if (!m) return false;
+  window.history.replaceState(null, '', location.pathname + location.search);
+  show('friends', { friends: { add: decodeURIComponent(m[1]) } });
+  return true;
+}
+if (!friendFromHash()) show('menu');
+window.addEventListener('hashchange', () => void friendFromHash());
+splashReady();
 
 // ---------------------------------------------------------------- installed app: dock icon
 /** Inside the installed app window: draw appicon.svg on a 256px canvas and hand it to the dock, once. */

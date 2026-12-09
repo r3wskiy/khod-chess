@@ -2,7 +2,7 @@
 // Run after changing the SVG:  node scripts/make-icons.mjs   (needs Playwright's Chromium)
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const pwPath = process.env.PLAYWRIGHT || '/opt/node22/lib/node_modules/playwright/index.mjs';
@@ -23,6 +23,17 @@ const jobs = [
   [svg, 256, 'desktop/build/icons/256x256.png'],
   [svg, 512, 'desktop/build/icons/512x512.png'],
 ];
+
+// tray (round 7, design/social.ts trayIconSvg): 16/32 px, light/dark ink, template (macOS), with/without the badge
+const { trayIconSvg } = await import(pathToFileURL(join(root, 'design/social.ts')).href);
+for (const badge of [false, true]) {
+  const b = badge ? '-badge' : '';
+  for (const [name, o] of [['light', { dark: false }], ['dark', { dark: true }], ['Template', { template: true }]]) {
+    const src = trayIconSvg({ ...o, badge });
+    const file = name === 'Template' ? `trayTemplate${b}` : `tray-${name}${b}`;
+    jobs.push([src, 16, `desktop/build/tray/${file}.png`], [src, 32, `desktop/build/tray/${file}@2x.png`]);
+  }
+}
 
 const browser = await chromium.launch({ executablePath: exe });
 const page = await browser.newPage();

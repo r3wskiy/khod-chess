@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { defineConfig, type Plugin } from 'vite';
+import { splashHTML, THEME_BOOT_SCRIPT } from './design/splash.ts';
 
 /**
  * Two targets:
@@ -15,12 +16,38 @@ export default defineConfig(({ mode }) => {
   const web = mode === 'web';
   return {
     base: './',
-    build: { target: 'es2022', assetsInlineLimit: 0, outDir: web ? 'dist-web' : 'dist' },
-    plugins: web ? [selfHostedFonts(), webApp()] : [],
+    build: {
+      target: 'es2022',
+      assetsInlineLimit: 0,
+      outDir: web ? 'dist-web' : 'dist',
+      // the desktop app's invitation toast window (round 7) is a second, tiny page
+      rollupOptions: web ? { input: { index: 'index.html', toast: 'toast.html' } } : undefined,
+    },
+    plugins: web ? [splash(web), selfHostedFonts(), webApp()] : [splash(web)],
     // build-time constant: the bundler drops the other target's code (P2P / PWA in the artifact build)
     define: { __KHOD_STANDALONE__: JSON.stringify(web) },
   };
 });
+
+/**
+ * Launch animation (round 7, design/splash.ts): the overlay markup + its CSS go right after <body>, so the mark is
+ * in the first frame, before any script. Standalone builds also get a tiny blocking script that applies a forced
+ * light / dark theme before the first paint (the Claude artifact does without: the splash follows the OS theme).
+ */
+function splash(web: boolean): Plugin {
+  return {
+    name: 'khod-splash',
+    transformIndexHtml(html, ctx) {
+      if (!/(^|[\\/])index\.html$/.test(ctx.filename ?? ctx.path)) return html;
+      let out = html.replace(/<body>/, '<body>' + splashHTML());
+      if (web) out = out.replace('</title>', '</title>\n    <script src="./theme-boot.js"></script>');
+      return out;
+    },
+    generateBundle() {
+      if (web) this.emitFile({ type: 'asset', fileName: 'theme-boot.js', source: THEME_BOOT_SCRIPT + '\n' });
+    },
+  };
+}
 
 const WEB_DIR = 'web';
 /** engine files: their own SW cache, named by a hash of their contents (kept across deploys of the app) */
@@ -37,7 +64,7 @@ function webApp(): Plugin {
       ];
     },
     generateBundle(_opts, bundle) {
-      const statics: string[] = ['manifest.webmanifest'];
+      const statics: string[] = ['manifest.webmanifest', 'theme-boot.js'];
       this.emitFile({ type: 'asset', fileName: 'manifest.webmanifest', source: readFileSync(join(WEB_DIR, 'manifest.webmanifest')) });
       for (const f of readdirSync(join(WEB_DIR, 'icons'))) {
         this.emitFile({ type: 'asset', fileName: `icons/${f}`, source: readFileSync(join(WEB_DIR, 'icons', f)) });
