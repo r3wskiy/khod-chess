@@ -670,3 +670,174 @@ npm run build && node tests/e2e/tester-r5-fischer.mjs   # UI (ONLY=cut,layout,en
   suites pass (game-end-history, hint-count, play-flows, races, review-train, round2-ui, storage-denied, tester-r2-*,
   visual, p2p-online, relay-online, tester-r3-p2p, tester-r3-web, electron-smoke and tester-r3-electron under
   `xvfb-run`, fischer-ui). tester-r3-p2p g6 failed once while vitest ran in parallel and passed on a re-run (load).
+
+## Round 7 — launch animation, friends, invitations, notifications (chess-tester)
+
+Build under test: `987e0d8` (v1.4.0). `npm run build` → `dist/` (artifact), `npm run build:e2e` → `dist-web-relay/`
+(local aedes brokers 9883/9884), desktop app from `desktop/` (Electron, `xvfb-run -a`, 1920×1080, no window manager)
+and `desktop/out/Khod-1.4.0-linux-x86_64.AppImage`; Chromium 1243 at 1400×900 and 390×844, light/dark, reduced
+motion. Core over `MockMqttNet` (vitest). Real X11 pointer input through XTest (`tests/e2e/xclick.py`, ctypes only).
+Screenshots: `/mnt/project-files/chess/screenshots/tester-round7/`.
+
+Summary round 7: **1 critical, 3 major, 7 minor, 2 trivial** (BUG-048…BUG-060, 13 bugs).
+
+### How to run (round 7)
+
+```
+npx vitest run tests/friends-tester.test.ts                       # 16 tests, 8 are bug tests (fail until fixed)
+npm run build && npm run build:e2e
+node tests/e2e/tester-r7-friends.mjs                              # web; ONLY=r1,…,r9
+xvfb-run -a -s "-screen 0 1920x1080x24" node tests/e2e/tester-r7-electron.mjs
+```
+
+### BUG-060 · critical · Linux: the toast window cannot be clicked with a real mouse
+- **Steps:** desktop app on Linux (X11), window closed to the tray (or simply not focused); a friend invites →
+  the toast window appears bottom-right; move the mouse onto «Принять» / «Позже» and click.
+- **Expected:** the button reacts (DESIGN: «Принять → окно приложения разворачивается и входит в игру»).
+- **Actual:** nothing happens — the click goes through the toast to whatever is below it. The toast page receives
+  0 clicks and 0 mousemoves. Control in the same run: the same screen point with click-through switched off hits
+  «Позже»; a real click on the main window reaches its page. Playwright clicks (used by `friends-electron.mjs`) are
+  synthetic inside the renderer and do not see this.
+- **Cause:** `toastWin.setIgnoreMouseEvents(true, { forward: true })` — the `forward` option (mousemove forwarding)
+  is macOS/Windows only. On Linux the page never gets the `mousemove` that would call `khodToast.hover(true)` →
+  the window stays click-through for ever.
+- **Suggested fix:** on Linux do not use click-through: size the window exactly to the cards
+  (`toast-height` already reports the height) and keep `setIgnoreMouseEvents(false)`; or poll
+  `screen.getCursorScreenPoint()` in main (e.g. every 100 ms while the toast is visible) and toggle
+  `setIgnoreMouseEvents` from main when the cursor is over a card rectangle reported by the page.
+- **Test:** `tests/e2e/tester-r7-electron.mjs` «BUG-060» (screenshots `e-toast-window-two*.png`)
+
+### BUG-049 · major · Friend request: the ECDH key is not signed — anyone who knows the code can swap it
+- **Steps:** Аня sends a request to Борис (Борис offline). Mallory knows Борис's code (it is in every shared link).
+  She reads the retained request in Борис's code inbox (key = PBKDF2(code)), replaces `d` (Аня's ECDH key) with her
+  own, re-encrypts with the same code key and re-publishes it retained on the same topic. Борис comes online and
+  accepts «Аня» (correct name, correct «Ромб» avatar, valid signature).
+- **Expected:** a request whose keys do not belong to the signer is rejected.
+- **Actual:** Борис stores Аня with Mallory's ECDH key. Everything Борис sends to «Аня» from now on — the `acc`
+  (his name and keys), presence pings, invitations with room codes — is sealed for Mallory and readable by her on
+  Аня's mailbox topic; Аня herself cannot open the `acc`, so the friendship never completes for her and her re-sent
+  request is answered again to Mallory. `openRequest()` returns `{ fp: Аня, dh: Mallory }`.
+- **Cause:** `inner()` signs `khod-friends/1|<topic>|<b>` — `s` is bound through the fingerprint, but `d` sits outside
+  the signature. In the mailbox the inner part is encrypted for the recipient, but the code inbox key is public to
+  anyone with the code.
+- **Suggested fix:** sign `d` too (e.g. `khod-friends/1|<topic>|<d>|<b>`, or put `dh` inside `b`) and reject a
+  mismatch; keep accepting `d` only from a verified message.
+- **Test:** `tests/friends-tester.test.ts` «BUG-049»
+
+### BUG-057 · major · A second invitation silently destroys the room of the first one
+- **Steps:** Аня has two friends online. «Пригласить» Борис (Партия) → while «Ждём ответа» she invites Вера
+  (the button stays enabled). Борис presses «Принять».
+- **Expected:** Борис and Аня are in the same game (or the second invitation is refused while one waits).
+- **Actual:** Борис lands on «Партия с таким кодом не найдена…»; Аня's strip for Борис still says «Ждём ответа».
+  The same happens with «Против Фишера» (`createCoop()` → `cancelCoop()`), and when Аня had created a room by hand
+  in «Игра по сети» and then invites a friend.
+- **Cause:** one `OnlineView` owns one room: `hostForInvite('game')` → `create()` → `this.g?.leave()`
+  (`hostForInvite('fischer')` → `setLobbyMode` / `createCoop` → `cancelCoop()`).
+- **Suggested fix:** allow one waiting invitation at a time app-wide (disable «Пригласить» on the other rows with a
+  title «Сначала дождитесь ответа …») — simplest; or send the *same* room to the next friend; or let `inviteRooms`
+  host several rooms. Also cancel the outgoing invitation (`inv-x`) whenever its room is dropped.
+- **Test:** `tests/e2e/tester-r7-friends.mjs` r4 «BUG-057» (screenshots `r4-*.png`)
+
+### BUG-058 · major · «Принять» during a live online game silently abandons that game
+- **Steps:** Борис plays Дина online (1. e4 e5). Аня invites Борис (her row shows him «в партии · 1-й ход», the
+  button is enabled by design). Борис presses «Принять» on the toast (or Enter after F6).
+- **Expected:** the running game is not thrown away by one click on a toast — either a confirmation («Выйти из партии
+  с Диной?») or a refusal like the sender's «Сначала закончите текущую партию по сети».
+- **Actual:** Борис is moved into Аня's game at once; Дина's screen shows «Борис · не в сети», her game is left
+  hanging. Nothing warned him.
+- **Cause:** `acceptInvite()` → `go('online', { online: { join } })` → `OnlineView.join()` → `this.g?.leave()`;
+  only the sender checks `inviteRooms.busy()`.
+- **Suggested fix:** in `acceptInvite` check `inviteRooms.busy()`; show the card state «Сначала закончите партию» or a
+  two-step «Принять» («Выйти из текущей партии?») like «Сдаться».
+- **Test:** `tests/e2e/tester-r7-friends.mjs` r5 «BUG-058» (screenshots `r5-*.png`)
+
+### BUG-050 · minor · Strangers' requests grow the stored friends state without limit
+- **Steps:** with Борис's code, publish requests from many throw-away keys into his inbox (each key: one signature).
+- **Expected:** bounded storage (≤ 20 pending requests are kept, the rest dropped).
+- **Actual:** `lastN` (replay counters) gets an entry for **every** sender — 70 senders → 70 entries, although only
+  20 requests are kept; never pruned. Within the 100 msg/s budget the record grows by ~4 KB/s; when localStorage is
+  full every `store.set` of the app fails silently (friends, history, trainer).
+- **Cause:** `onRequest()` calls `fresh(fp, n)` (which writes `lastN[fp]`) before the cap / declined checks;
+  `save()` prunes `seen` and `declined` but not `lastN`.
+- **Suggested fix:** check the cap first; keep `lastN` only for friends, pending requests and declined keys (prune
+  in `save()`), or cap it (LRU 300).
+- **Test:** `tests/friends-tester.test.ts` «BUG-050»
+
+### BUG-051 · minor · Junk on the public code inbox starves friends' invitations
+- **Steps:** Аня and Борис are friends. Someone with Борис's code publishes 150 junk messages on
+  `<inbox>/r/<anything>`; Аня invites Борис within the same second.
+- **Expected:** the invitation arrives (junk on the inbox should not cost the mailbox).
+- **Actual:** the invitation (and presence pings) are dropped; Аня waits 2 min for nothing. 50 junk messages → fine,
+  150 → lost. A sustained flood of 100 msg/s silences the mailbox entirely.
+- **Cause:** one global budget (`takeBudget`, 100/s) is taken before the topic is even looked at.
+- **Suggested fix:** separate budgets for the code inbox and the mailbox (the mailbox topic is not public), and drop
+  inbox payloads with a sender tag that does not match before spending budget on decryption.
+- **Test:** `tests/friends-tester.test.ts` «BUG-051»
+
+### BUG-052 · minor · The inviter leaves — the friend's invitation stays open for 2 minutes
+- **Steps:** Аня invites Борис; Аня closes the tab / quits the app (the «offline» goodbye ping goes out, Борис sees
+  her «не в сети»).
+- **Expected:** Борис's toast closes («Приглашение отменено» / expired): the room is gone with Аня.
+- **Actual:** the toast keeps counting down; «Принять» → «Партия с таким кодом не найдена».
+- **Suggested fix:** on `goodbye()` also send pre-sealed `inv-x` for a waiting invitation, and/or on the receiver mark
+  invitations from a friend who went `offline` as cancelled.
+- **Test:** `tests/friends-tester.test.ts` «BUG-052»
+
+### BUG-053 · minor · «Принять» in the last second is lost on the inviter's side
+- **Steps:** 150 ms network each way. The friend presses «Принять» when the ring shows 0:01.
+- **Expected:** both sides agree: accepted (the friend is already on the way to the room).
+- **Actual:** the friend goes to the room («accepting»), the inviter's invitation has expired 100 ms earlier →
+  `answered()` ignores the answer, the strip shows «Нет ответа — приглашение истекло» and the room is dropped → the
+  friend gets «Партия не найдена».
+- **Cause:** the receiver's 2 minutes start at arrival, the sender's at sending; the sender accepts no late answers.
+- **Suggested fix:** a grace period on the sender (accept answers up to ~10 s after expiry, drop the room only then),
+  or give the receiver `ttl − 5 s`.
+- **Test:** `tests/friends-tester.test.ts` «BUG-053»
+
+### BUG-055 · minor · A malformed `#friend=` link leaves the app empty
+- **Steps:** open `…/#friend=KHOD-7F3K-Q9Z%` (a link cut or mangled by a messenger).
+- **Expected:** the app opens (menu or «Друзья» with «Такого кода не бывает»).
+- **Actual:** after the splash the page is empty (no screen); console: `URIError: URI malformed`. A reload works (the
+  hash was already cleared).
+- **Cause:** `friendFromHash()` in `main.ts` calls `decodeURIComponent()` at module top level → the exception stops
+  `main.ts` before `show('menu')` / `splashReady()`. (`parseFriendCode` has the same call — BUG-048.)
+- **Suggested fix:** `try { decodeURIComponent(…) } catch { raw }`; never throw at the top level of `main.ts`.
+- **Test:** `tests/e2e/tester-r7-friends.mjs` r2 «BUG-055» (screenshot `r2-malformed-link.png`)
+
+### BUG-056 · minor · «Вдвоём против Фишера» invitation shows the opposite team colour to the friend
+- **Steps:** composer → «Против Фишера», «Цвет команды: Белые». Preview: «Борис увидит: вдвоём против Фишера · за
+  белых». Send.
+- **Expected:** Борис's toast (and live text, system notification, row strip) says «за белых».
+- **Actual:** «вдвоём против Фишера · за чёрных» — both players are one team, but the receiver's colour is flipped as
+  for an ordinary game.
+- **Cause:** `social.sendInvite()` computes `theirs = opposite(o.color)` for both kinds.
+- **Suggested fix:** `color: o.kind === 'fischer' ? o.color : theirs`.
+- **Test:** `tests/e2e/tester-r7-friends.mjs` r3 «BUG-056» (screenshot `r3-fischer-toast.png`)
+
+### BUG-059 · minor · Without storage the friend code changes on every load, with no warning
+- **Steps:** localStorage unavailable (privacy mode, blocked site data). Open «Друзья», note the code, reload.
+- **Expected:** a note on «Друзья» that the code and the friends will not be kept (the app already says «Прогресс
+  не сохранится» elsewhere when `store.persistent === false`).
+- **Actual:** a new identity per load (KHOD-6DEF-DTDY → KHOD-APGB-84G8); a link shared before the reload is dead, the
+  friend list is gone — silently.
+- **Suggested fix:** when `!store.persistent`, show a line in «Мой код»: «Браузер не даёт сохранять данные — код и
+  друзья пропадут после перезагрузки» (and maybe disable «Скопировать ссылку»).
+- **Test:** `tests/e2e/tester-r7-friends.mjs` r8 «BUG-059» (screenshot `r8-storage-denied-friends.png`)
+
+### BUG-048 · trivial · A «%» in the friend code field throws instead of showing the error
+- **Steps:** «Добавить друга» → type `KHOD-7F3K-Q9Z%` → «Отправить».
+- **Expected:** «Такого кода не бывает — проверьте 8 знаков после KHOD».
+- **Actual:** nothing visible; uncaught `URIError: URI malformed` in the console.
+- **Cause:** `parseFriendCode()` (design/social.ts) calls `decodeURIComponent()` on any input.
+- **Suggested fix:** decode only the `#friend=` part and inside try/catch.
+- **Test:** `tests/friends-tester.test.ts` «BUG-048», `tests/e2e/tester-r7-friends.mjs` r2
+
+### BUG-054 · trivial · Two tabs of one profile: closing one shows the player offline to friends
+- **Steps:** Аня has «Ход» open in two tabs; she closes one.
+- **Expected:** friends keep seeing her «в сети» (the other tab is connected).
+- **Actual:** the closing tab's pre-sealed «offline» ping marks her offline at once, until the other tab's next
+  ping (≤ 30 s). Also both tabs ping every friend.
+- **Suggested fix:** coordinate tabs through the existing `BroadcastChannel('khod-friends')` (send the goodbye only
+  when no other tab answers a «who is alive» message), or include a per-tab id in pings and let the receiver count
+  live tabs.
+- **Test:** `tests/friends-tester.test.ts` «BUG-054»
